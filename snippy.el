@@ -529,20 +529,27 @@ If called interactively, it clears the cache to force a fresh disk read."
     (setq result (replace-regexp-in-string "`" "\\`" result t t))
 
     ;; 1. Handle Variables ($VAR, ${VAR}, or ${VAR:default})
+    ;;    An escaped \$VAR is left as-is.
     (setq result (replace-regexp-in-string
-                  ;; More structured regex with rx macro.
-                  (rx (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
+                  (rx (? (group "\\"))
+                      (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
                           (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
-                               (? ":" (group (* (or (seq "${" (* (not "}")) "}")
-                                                    (not "}")))))
+                               (? ":" (group (* (or (seq "\\" anything)
+                                                    (seq "${" (* (not "}")) "}")
+                                                    (not (any "\\}"))))))
                                "}")))
                   (lambda (match)
                     (save-match-data
-                      (let* ((var-name (or (match-string-no-properties 1 match)
-                                           (match-string-no-properties 2 match)))
-                             (default (match-string-no-properties 3 match))
-                             (val (snippy--get-variable-value var-name)))
-                        (cond ((and val (not (string-empty-p val))) val)
+                      (let* ((escaped (match-string-no-properties 1 match))
+                             (var-name (or (match-string-no-properties 2 match)
+                                           (match-string-no-properties 3 match)))
+                             (default (match-string-no-properties 4 match))
+                             (val (unless escaped
+                                    (snippy--get-variable-value var-name))))
+                        (cond (escaped match)
+                              ;; Values are plain text: escape Yasnippet syntax
+                              ((and val (not (string-empty-p val)))
+                               (replace-regexp-in-string (rx (any "\\$`}")) "\\\\\\&" val))
                               (default default)
                               (val val)
                               (t match)))))
@@ -560,9 +567,13 @@ If called interactively, it clears the cache to force a fresh disk read."
                   result t t))
 
     ;; 3. Handle Placeholders and Deduplication
+    ;;    Escaped characters such as \} inside the default are skipped over.
     (let ((seen-ids '()))
       (setq result (replace-regexp-in-string
-                    "\\${\\([0-9]+\\):\\(\\(?:[^}]\\|\\\\}\\)*\\)}"
+                    (rx "${" (group (+ digit)) ":"
+                        (group (* (or (seq "\\" anything)
+                                      (not (any "\\}")))))
+                        "}")
                     (lambda (match)
                       (save-match-data
                         (let* ((id (match-string-no-properties 1 match))
