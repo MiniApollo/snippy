@@ -519,87 +519,81 @@ If called interactively, it clears the cache to force a fresh disk read."
       ;; Unknown variable: let the caller leave it as-is
       (_ nil))))
 
+(defun snippy--replace-matches (regexp fn string)
+  "Replace every match of REGEXP in STRING with the result of FN.
+FN receives the whole match followed by each subgroup (nil for a
+group that did not match).  Its result is inserted literally."
+  (let ((groups (number-sequence 0 (regexp-opt-depth regexp))))
+    (replace-regexp-in-string
+     regexp
+     (lambda (match)
+       (let ((args (mapcar (lambda (i) (match-string-no-properties i match))
+                           groups)))
+         (save-match-data (apply fn args))))
+     string t t)))
+
+(defun snippy--choice-to-elisp (choice)
+  "Turn VSCode CHOICE into an Elisp string literal safe inside Yasnippet.
+Escaped commas in CHOICE are expected to be hidden as NUL characters."
+  (replace-regexp-in-string
+   (rx (any "\\{}$`"))
+   (lambda (c) (if (equal c "\\") "\\\\" (format "\\\\%03o" (aref c 0))))
+   (prin1-to-string
+    (replace-regexp-in-string (rx "\\" (group (any "\\,|`"))) "\\1"
+                              (string-replace "\0" "," choice)))
+   t t))
+
 (defun snippy-transform-snippet-body (body-str)
   "Transform BODY-STR from VSCode snippet syntax to Yasnippet."
-  (let ((result body-str))
-    ;; 0. Escape backticks: literal in VSCode, Elisp evaluation in Yasnippet
-    (setq result (replace-regexp-in-string "`" "\\`" result t t))
+  ;; Backticks are literal in VSCode but evaluate Elisp in Yasnippet.
+  (let ((result (string-replace "`" "\\`" body-str))
+        (seen-ids '()))
+    ;; Variables: $VAR, ${VAR} or ${VAR:default}.  \$VAR is left as-is.
+    (setq result
+          (snippy--replace-matches
+           (rx (? (group "\\"))
+               (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
+                   (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
+                        (? ":" (group (* (or (seq "\\" anything)
+                                             (seq "${" (* (not "}")) "}")
+                                             (not (any "\\}"))))))
+                        "}")))
+           (lambda (match escaped name braced-name default)
+             (let ((val (unless escaped
+                          (snippy--get-variable-value (or name braced-name)))))
+               (cond ((and val (not (string-empty-p val)))
+                      ;; Values are plain text: escape Yasnippet syntax.
+                      (replace-regexp-in-string (rx (any "\\$`}")) "\\\\\\&" val))
+                     (escaped match)
+                     (t (or default val match)))))
+           result))
 
-    ;; 1. Handle Variables ($VAR, ${VAR}, or ${VAR:default})
-    ;;    An escaped \$VAR is left as-is.
-    (setq result (replace-regexp-in-string
-                  ;; More structured regex with rx macro.
-                  (rx (? (group "\\"))
-                      (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
-                          (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
-                               (? ":" (group (* (or (seq "\\" anything)
-                                                    (seq "${" (* (not "}")) "}")
-                                                    (not (any "\\}"))))))
-                               "}")))
-                  (lambda (match)
-                    (save-match-data
-                      (let* ((escaped (match-string-no-properties 1 match))
-                             (var-name (or (match-string-no-properties 2 match)
-                                           (match-string-no-properties 3 match)))
-                             (default (match-string-no-properties 4 match))
-                             (val (unless escaped
-                                    (snippy--get-variable-value var-name))))
-                        (cond (escaped match)
-                              ;; Values are plain text: escape Yasnippet syntax
-                              ((and val (not (string-empty-p val)))
-                               (replace-regexp-in-string (rx (any "\\$`}")) "\\\\\\&" val))
-                              (default default)
-                              (val val)
-                              (t match)))))
-                  result t t))
+    ;; Choices: ${1|a,b|}.  Escaped commas are hidden so they don't split.
+    (setq result
+          (snippy--replace-matches
+           (rx "${" (group (+ digit)) "|"
+               (group (* (or (seq "\\" anything) (not (any "\\|")))))
+               "|}")
+           (lambda (_match index text)
+             (format "${%s:$$(yas-choose-value '(%s))}"
+                     index
+                     (mapconcat #'snippy--choice-to-elisp
+                                (split-string (string-replace "\\," "\0" text)
+                                              "," t "[ \t\n\r]+")
+                                " ")))
+           result))
 
-    ;; 2. Handle Choices ${1|a,b|}
-    (setq result (replace-regexp-in-string
-                  (rx "${" (group (+ digit)) "|"
-                      (group (* (or (seq "\\" anything) (not (any "\\|")))))
-                      "|}")
-                  (lambda (match)
-                    (save-match-data
-                      (let* ((index (match-string-no-properties 1 match))
-                             ;; Hide escaped commas so they don't split a choice
-                             (text (string-replace "\\," "\0"
-                                                   (match-string-no-properties 2 match)))
-                             (choices (mapcar (lambda (c) (string-replace "\0" "," c))
-                                              (split-string text "," t "[ \t\n\r]+"))))
-                        (format "${%s:$$(yas-choose-value '(%s))}"
-                                index
-                                (mapconcat
-                                 (lambda (choice)
-                                   (replace-regexp-in-string
-                                    "[\\{}$`]"
-                                    (lambda (c)
-                                      (if (equal c "\\")
-                                          "\\\\"
-                                        (format "\\\\%03o" (string-to-char c))))
-                                    (prin1-to-string
-                                     (replace-regexp-in-string "\\\\\\([\\\\,|`]\\)" "\\1" choice))
-                                    t t))
-                                 choices " ")))))
-                  result t t))
-
-    ;; 3. Handle Placeholders and Deduplication
-    ;;    Escaped characters such as \} inside the default are skipped over.
-    (let ((seen-ids '()))
-      (setq result (replace-regexp-in-string
-                    (rx "${" (group (+ digit)) ":"
-                        (group (* (or (seq "\\" anything)
-                                      (not (any "\\}")))))
-                        "}")
-                    (lambda (match)
-                      (save-match-data
-                        (let* ((id (match-string-no-properties 1 match))
-                               (default (match-string-no-properties 2 match)))
-                          (if (member id seen-ids)
-                              (concat "$" id)
-                            (push id seen-ids)
-                            (format "${%s:%s}" id default)))))
-                    result t t)))
-    result))
+    ;; Placeholders: keep the first ${N:default}, mirror later ones as $N.
+    (snippy--replace-matches
+     (rx "${" (group (+ digit)) ":"
+         (group (* (or (seq "\\" anything) (not (any "\\}")))))
+         "}")
+     (lambda (match id _default)
+       (if (member id seen-ids)
+           (concat "$" id)
+         (push id seen-ids)
+         match))
+     result)))
 
 (defun snippy-expand-snippet (snippet)
   "Convert VSCode SNIPPET to Yasnippet and expand it."
