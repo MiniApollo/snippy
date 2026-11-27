@@ -77,6 +77,9 @@
   "Global cache storing parsed snippet files.
 Keys are file paths, values are parsed alists.")
 
+(defvar snippy--expanding nil
+  "Non-nil while snippy expands its own, already transformed, snippet.")
+
 (defvar-local snippy--buffer-language nil
   "The language currently used by snippy in the local buffer.")
 
@@ -85,9 +88,6 @@ Keys are file paths, values are parsed alists.")
 
 (defvar-local snippy--computed-candidates nil
   "List of completely propertized completion candidates for the current buffer.")
-
-(defvar snippy--expanding nil
-  "Non-nil while snippy expands its own, already transformed, snippet.")
 
 ;;; Setup & Version Checking
 
