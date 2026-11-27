@@ -119,10 +119,12 @@ If `snippy-install-dir' is nil, it defaults to `user-emacs-directory`."
 Used for getting the snippet paths to read and the VScode engine version."
   (let ((file (expand-file-name "package.json" (snippy--get-snippet-dir))))
     (if (file-exists-p file)
-        (setq snippy--package-json-content
-              (with-temp-buffer
-                (insert-file-contents file)
-                (json-parse-buffer :object-type 'alist :null-object nil)))
+        (progn
+          (setq snippy--package-json-content
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (json-parse-buffer :object-type 'alist :null-object nil)))
+          (snippy--check-engine-version))
       (user-error "Snippy: package.json not found.  Run `M-x snippy-install-or-update-snippets' first"))))
 
 ;;; Vscode engine check
@@ -646,7 +648,6 @@ ARGS are the remaining arguments passed to ORIG-FUN."
               (snippy--get-package-data))
             (snippy-refresh-snippets)
             (when (called-interactively-p 'any)
-              (snippy--check-engine-version)
               (message "Snippy minor mode enabled")))
         (error
          (setq snippy-minor-mode nil
