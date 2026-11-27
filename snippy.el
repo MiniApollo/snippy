@@ -105,13 +105,15 @@ If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'."
         (let ((default-directory dest))
           (message "Pulling updates in %s..." dest)
           (start-process "Snippy-git-pull" nil "git" "pull")
-          (clrhash snippy--file-cache))
+          (clrhash snippy--file-cache)
+          (setq snippy--package-json-content nil))
       (message "Cloning %s to %s..." (car snippy-source) dest)
       (with-temp-buffer
         (if (= 0 (call-process "git" nil t nil "clone" (car snippy-source) dest))
             (progn
               (message "Finished cloning to %s" dest)
-              (clrhash snippy--file-cache))
+              (clrhash snippy--file-cache)
+              (setq snippy--package-json-content nil))
           (message "Git clone failed: %s" (string-trim (buffer-string))))))))
 
 (defun snippy--get-package-data ()
