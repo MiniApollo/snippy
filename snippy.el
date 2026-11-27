@@ -548,6 +548,18 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
   ;; Backticks are literal in VSCode but evaluate Elisp in Yasnippet.
   (let ((result (string-replace "`" "\\`" body-str))
         (seen-ids '()))
+    ;; Transforms like ${1/re/fmt/flags} aren't supported: drop them, keeping ${1}.
+    (setq result
+          (snippy--replace-matches
+           (rx "${" (group (+ (any "a-zA-Z0-9_")))
+               "/" (* (or (seq "\\" anything) (not (any "\\/"))))
+               "/" (* (or (seq "\\" anything)
+                          (seq "${" (* (not "}")) "}")
+                          (not (any "\\/"))))
+               "/" (* (any "a-z")) "}")
+           (lambda (_match name) (format "${%s}" name))
+           result))
+
     ;; Variables: $VAR, ${VAR} or ${VAR:default}.  \$VAR is left as-is.
     (setq result
           (snippy--replace-matches
@@ -583,13 +595,13 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
                                 " ")))
            result))
 
-    ;; Placeholders: keep the first ${N:default}, mirror later ones as $N.
+    ;; Placeholders: keep the first ${N:default}, mirror ${N} and later ones as $N.
     (snippy--replace-matches
-     (rx "${" (group (+ digit)) ":"
-         (group (* (or (seq "\\" anything) (not (any "\\}")))))
+     (rx "${" (group (+ digit))
+         (? ":" (group (* (or (seq "\\" anything) (not (any "\\}"))))))
          "}")
-     (lambda (match id _default)
-       (if (member id seen-ids)
+     (lambda (match id default)
+       (if (or (null default) (member id seen-ids))
            (concat "$" id)
          (push id seen-ids)
          match))
