@@ -98,7 +98,7 @@ Keys are file paths, values are parsed alists.")
 
 (defun snippy-install-or-update-snippets ()
   "Install or update snippet git repo in `snippy-install-dir'.
-If `snippy-install-dir' is nil, it defaults to `user-emacs-directory`."
+If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'."
   (interactive)
   (let ((dest (snippy--get-snippet-dir)))
     (if (file-directory-p dest)
@@ -435,7 +435,7 @@ If called interactively, it clears the cache to force a fresh disk read."
 ;;; Snippet Expansion
 
 (defun snippy--comment-syntax-p (opener)
-  "Return non-nil if OPENER starts a comment in the current buffer's syntax table."
+  "Return non-nil if OPENER begins a comment in the current buffer's syntax table."
   (let ((table (syntax-table)))
     (with-temp-buffer
       (set-syntax-table table)
