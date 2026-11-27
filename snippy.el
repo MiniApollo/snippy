@@ -602,6 +602,8 @@ If called interactively, it clears the cache to force a fresh disk read."
 (defun snippy-expand (prefix)
   "Expand snippet by PREFIX."
   (interactive "sEnter snippet prefix: ")
+  (unless snippy-minor-mode
+    (user-error "Snippy minor mode is not enabled in this buffer"))
   (unless (featurep 'yasnippet)
     (user-error "Yasnippet is not loaded.  Please install or require it first"))
   (let ((snippet (snippy--find-snippet-by-prefix prefix)))
