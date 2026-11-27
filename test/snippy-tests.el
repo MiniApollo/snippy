@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Mark Surmann
 
 ;; Author: Mark Surmann <surmannmark@gmail.com>
-;; Assisted-by: Gemini:3.5 Flash
+;; Assisted-by: Claude:Opus 5.5
 ;; Created: 28 Jan 2026
 
 ;; Keywords: convenience, emulations
@@ -29,17 +29,24 @@
 
 ;; Tests for Snippy.el.  These tests are AI generated.
 
-;; To run:
+;; To run (with yasnippet installed in your Emacs config directory):
 ;; emacs -batch -f package-initialize -l snippy.el -l test/snippy-tests.el -f ert-run-tests-batch-and-exit
-;; YAsnippets needs to be installed inside your Emacs config directory for this command.
+;;
+;; Or point -L at a directory containing yasnippet.el:
+;; emacs -batch -L /path/to/yasnippet -L . -l test/snippy-tests.el -f ert-run-tests-batch-and-exit
+;;
+;; The tests never touch your real snippet directory or global state:
+;; snippet files are written to temporary directories, and the cache and
+;; package data are let-bound per test.
 
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'snippy)
 
-;;; Mock Data & Fixtures
+;;; Fixtures & Helpers
 
 (defvar snippy-tests--mock-package-json
   '((engines . ((vscode . "^1.20.0")))
@@ -48,224 +55,577 @@
   "Mock representation of parsed package.json.")
 
 (defvar snippy-tests--mock-js-snippets
-  '(( "Console log" . ((prefix . "clg")
-                       (body . ["console.log($1);"])
-                       (description . "Log to console")))
-    ( "Arrow Function" . ((prefix . ["afn" "arrow"] )
-                          (body . "const $1 = () => { $2 }"))))
+  '(("Console log" . ((prefix . "clg")
+                      (body . ["console.log($1);"])
+                      (description . "Log to console")))
+    ("Arrow Function" . ((prefix . ["afn" "arrow"])
+                         (body . "const $1 = () => { $2 }"))))
   "Mock parsed snippets file data.")
 
-;;; Test Cases
+(defmacro snippy-tests--with-snippet-dir (files &rest body)
+  "Run BODY with a temporary snippet repo containing FILES.
+FILES is an alist of (RELATIVE-PATH . CONTENT).  The repo root is bound
+to `root'.  The snippet cache and package data are fresh for BODY, so
+tests never see each other's state."
+  (declare (indent 1))
+  `(ert-with-temp-directory root
+     (let ((snippy-install-dir root)
+           (snippy-source '("unused" . "snips"))
+           (snippy--file-cache (make-hash-table :test 'equal))
+           (snippy--package-json-content nil))
+       (make-directory (expand-file-name "snips" root) t)
+       (dolist (file ,files)
+         (let ((path (expand-file-name (car file) (expand-file-name "snips" root))))
+           (make-directory (file-name-directory path) t)
+           (with-temp-file path (insert (cdr file)))))
+       ,@body)))
 
-;; 1. Setup & Directory Methods
+(defmacro snippy-tests--in-mode (mode &rest body)
+  "Run BODY in a temp buffer whose `major-mode' is MODE.
+Only the variable is set, so no mode hooks or tree-sitter grammars run."
+  (declare (indent 1))
+  `(with-temp-buffer
+     (setq-local major-mode ,mode)
+     ,@body))
+
+(defun snippy-tests--expand (body)
+  "Expand VS Code snippet BODY in a temp buffer and return the buffer text."
+  (with-temp-buffer
+    (yas-minor-mode 1)
+    (snippy-expand-snippet (list (cons 'body body)))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(defun snippy-tests--candidate (snippets prefix &optional n)
+  "Return the Nth (default 0) candidate equal to PREFIX computed from SNIPPETS."
+  (with-temp-buffer
+    (setq snippy--merged-snippets snippets)
+    (snippy--compute-candidates)
+    (nth (or n 0) (cl-remove-if-not (lambda (c) (string= c prefix))
+                                    snippy--computed-candidates))))
+
+;;; 1. Setup & Directories
+
 (ert-deftest snippy-tests-get-snippet-dir ()
-  "Ensure `snippy--get-snippet-dir' builds the path correctly."
+  "`snippy--get-snippet-dir' joins the install dir and source name."
   (let ((snippy-install-dir "/tmp/emacs-snippets")
         (snippy-source '("http://github.com" . "my-snippets")))
     (should (string= (snippy--get-snippet-dir) "/tmp/emacs-snippets/my-snippets"))))
 
+(ert-deftest snippy-tests-get-snippet-dir-nil-install-dir ()
+  "A nil `snippy-install-dir' falls back to `user-emacs-directory'."
+  (let ((snippy-install-dir nil)
+        (user-emacs-directory "/tmp/emacs.d/")
+        (snippy-source '("http://github.com" . "my-snippets")))
+    (should (string= (snippy--get-snippet-dir) "/tmp/emacs.d/my-snippets"))))
 
-;; 2. Version and Engine Checking
+;;; 2. package.json & Engine Version
+
 (ert-deftest snippy-tests-clean-version ()
-  "Verify `snippy--clean-version' extracts correct semantic version strings."
+  "`snippy--clean-version' strips ^ and ~ and tolerates nil."
   (should (string= (snippy--clean-version "^1.53.0") "1.53.0"))
   (should (string= (snippy--clean-version "~1.2.0") "1.2.0"))
   (should (string= (snippy--clean-version "1.11.0") "1.11.0"))
   (should-not (snippy--clean-version nil)))
 
-(ert-deftest snippy-tests-check-engine-version-warning ()
-  "Test `snippy-check-engine-version' alerts when version is below requirement."
-  (let ((warning-triggered nil))
-    ;; Intercept lwarn signals
+(defun snippy-tests--engine-warnings (package-json)
+  "Return the snippy warnings issued for PACKAGE-JSON."
+  (let ((snippy--package-json-content package-json)
+        (warnings nil))
     (cl-letf (((symbol-function 'lwarn)
-               (lambda (type _level _message &rest _args)
-                 (when (eq type 'snippy) (setq warning-triggered t)))))
-      (snippy--check-engine-version)
-      (should warning-triggered))))
+               (lambda (type _level message &rest _args)
+                 (when (eq type 'snippy) (push message warnings)))))
+      (snippy--check-engine-version))
+    warnings))
 
-;; 3. Language Mapping Checks
+(ert-deftest snippy-tests-check-engine-version ()
+  "The engine check warns only for missing or too old versions."
+  (should-not (snippy-tests--engine-warnings '((engines . ((vscode . "^1.20.0"))))))
+  (should (snippy-tests--engine-warnings '((engines . ((vscode . "^1.0.0"))))))
+  (should (snippy-tests--engine-warnings '((engines . ((vscode . nil))))))
+  (should (snippy-tests--engine-warnings nil)))
+
+(ert-deftest snippy-tests-get-package-data ()
+  "package.json is parsed, JSON null becomes nil, and the engine is checked."
+  (snippy-tests--with-snippet-dir
+      '(("package.json" . "{\"engines\": {\"vscode\": null}, \"contributes\": {\"snippets\": []}}"))
+    (let ((warned nil))
+      (cl-letf (((symbol-function 'lwarn)
+                 (lambda (&rest _) (setq warned t))))
+        (snippy--get-package-data))
+      (should (assq 'engines snippy--package-json-content))
+      (should-not (alist-get 'vscode (alist-get 'engines snippy--package-json-content)))
+      (should warned))))
+
+(ert-deftest snippy-tests-get-package-data-missing ()
+  "A missing package.json signals a `user-error'."
+  (snippy-tests--with-snippet-dir nil
+    (should-error (snippy--get-package-data) :type 'user-error)))
+
+;;; 3. Language Mapping
+
 (ert-deftest snippy-tests-get-vscode-language-name ()
-  "Verify correct resolution of Emacs modes to VSCode languages using `snippy-emacs-to-vscode-lang-alist'."
+  "Major modes resolve to their VS Code languages."
   (let ((snippy-emacs-to-vscode-lang-alist '((js-mode "javascript" "jsdoc")
                                              (python-ts-mode "python" "pydoc"))))
-    (with-temp-buffer
-      (js-mode)
+    (snippy-tests--in-mode 'js-mode
       (should (equal (snippy--get-vscode-language-name) '("javascript" "jsdoc"))))
-    (with-temp-buffer
-      (python-ts-mode)
+    (snippy-tests--in-mode 'python-ts-mode
       (should (equal (snippy--get-vscode-language-name) '("python" "pydoc"))))
-    (with-temp-buffer
-      (delay-mode-hooks (special-mode))
+    (snippy-tests--in-mode 'special-mode
       (should-not (snippy--get-vscode-language-name)))))
 
 (ert-deftest snippy-tests-update-buffer-language ()
-  "Ensure buffer language updates to target plus globals."
+  "Buffer language is the mode's languages followed by the global ones."
   (let ((snippy-emacs-to-vscode-lang-alist '((js-mode "javascript" "jsdoc")))
         (snippy-global-languages '("global1" "global2")))
-    (with-temp-buffer
-      (js-mode)
+    (snippy-tests--in-mode 'js-mode
       (snippy--update-buffer-language)
-      (should (equal snippy--buffer-language '("javascript" "jsdoc" "global1" "global2"))))))
+      (should (equal snippy--buffer-language
+                     '("javascript" "jsdoc" "global1" "global2"))))))
 
+(ert-deftest snippy-tests-unmapped-mode-fallback ()
+  "Unmapped modes get only the global languages."
+  (let ((snippy-emacs-to-vscode-lang-alist nil))
+    (let ((snippy-global-languages nil))
+      (snippy-tests--in-mode 'special-mode
+        (snippy--update-buffer-language)
+        (should-not snippy--buffer-language)))
+    (let ((snippy-global-languages '("global")))
+      (snippy-tests--in-mode 'special-mode
+        (snippy--update-buffer-language)
+        (should (equal snippy--buffer-language '("global")))))))
 
-;; 4. Paths & Path Selection Logic
+;;; 4. Snippet Paths
+
 (ert-deftest snippy-tests-get-all-paths-for-language ()
-  "Test nested structures for arrays vs single strings are resolved accurately."
+  "Languages match single strings, arrays and symbols."
   (let ((data (alist-get 'snippets (alist-get 'contributes snippy-tests--mock-package-json))))
-    ;; Array check
     (should (equal (snippy--get-all-paths-for-language data "tsx") '("./snippets/typescript.json")))
-    ;; Standard single string check
     (should (equal (snippy--get-all-paths-for-language data "javascript") '("./snippets/javascript.json")))
-    ;; Symbol fallback tolerance
     (should (equal (snippy--get-all-paths-for-language data 'javascript) '("./snippets/javascript.json")))))
 
+(ert-deftest snippy-tests-empty-language-path-tolerance ()
+  "Empty or missing package data yields no paths instead of an error."
+  (should-not (snippy--get-all-paths-for-language [] "javascript"))
+  (should-not (snippy--get-all-paths-for-language nil "python")))
 
-;; 5. Parsing & Finding Snippets
+(ert-deftest snippy-tests-current-language-path-dedup ()
+  "A file listed under several of the buffer's languages is returned once."
+  (let ((snippy--package-json-content
+         '((contributes . ((snippets . [((language . ["csharp" "cs"])
+                                         (path . "./snippets/csharp.json"))]))))))
+    (with-temp-buffer
+      (setq snippy--buffer-language '("csharp" "cs"))
+      (should (equal (snippy--get-current-language-path) '("./snippets/csharp.json"))))))
+
+;;; 5. Loading Snippet Files
+
+(defconst snippy-tests--repo-files
+  '(("package.json" . "{\"engines\": {\"vscode\": \"^1.20.0\"},
+  \"contributes\": {\"snippets\": [
+    {\"language\": [\"markdown\", \"global\"], \"path\": \"./snippets/md.json\"},
+    {\"language\": \"markdown\", \"path\": \"./snippets/broken.json\"},
+    {\"language\": \"markdown\", \"path\": \"./snippets/missing.json\"}]}}")
+    ("snippets/md.json" . "{
+  \"Link\": {\"prefix\": \"link\", \"body\": \"[${1:text}](${2:url})\", \"description\": null},
+  \"Code\": {\"prefix\": [\"code\", \"c\"], \"body\": [\"`$1`\"]}}")
+    ("snippets/broken.json" . "{ this is not json"))
+  "A small snippet repo with a null value, a broken file and a missing file.")
+
+(ert-deftest snippy-tests-refresh-snippets ()
+  "Refreshing loads each file once and skips broken and missing files."
+  (snippy-tests--with-snippet-dir snippy-tests--repo-files
+    (snippy--get-package-data)
+    (let ((snippy-emacs-to-vscode-lang-alist '((text-mode "markdown")))
+          (snippy-global-languages '("global"))
+          (inhibit-message t))
+      (snippy-tests--in-mode 'text-mode
+        (snippy-refresh-snippets)
+        ;; md.json is listed under both languages but merged once
+        (should (= (length snippy--merged-snippets) 2))
+        (should (assq 'Link snippy--merged-snippets))
+        ;; JSON null is parsed as nil, not :null
+        (should-not (alist-get 'description (alist-get 'Link snippy--merged-snippets)))
+        ;; link, code and c
+        (should (= (length snippy--computed-candidates) 3))))))
+
+(ert-deftest snippy-tests-refresh-uses-cache ()
+  "A parsed file is read from the cache on the next refresh."
+  (snippy-tests--with-snippet-dir snippy-tests--repo-files
+    (snippy--get-package-data)
+    (let ((snippy-emacs-to-vscode-lang-alist '((text-mode "markdown")))
+          (snippy-global-languages nil)
+          (inhibit-message t))
+      (snippy-tests--in-mode 'text-mode
+        (snippy-refresh-snippets)
+        ;; Changing the file on disk has no effect until the cache is cleared
+        (with-temp-file (expand-file-name "snips/snippets/md.json" root)
+          (insert "{}"))
+        (snippy-refresh-snippets)
+        (should (= (length snippy--merged-snippets) 2))
+        (clrhash snippy--file-cache)
+        (snippy-refresh-snippets)
+        (should (= (length snippy--merged-snippets) 0))))))
+
+;;; 6. Finding Snippets
+
 (ert-deftest snippy-tests-find-snippet-by-prefix ()
-  "Verify prefixes can match single strings, arrays, or lists inside snippet indexes."
+  "Prefixes match single strings and array elements."
   (let ((snippy--merged-snippets snippy-tests--mock-js-snippets))
-    (should (snippy--find-snippet-by-prefix "clg"))
-    ;; Array element prefix match
-    (should (snippy--find-snippet-by-prefix "arrow"))
-    ;; Non-existent prefix fallback
+    (should (equal (car (snippy--find-snippet-by-prefix "clg")) "Console log"))
+    (should (equal (car (snippy--find-snippet-by-prefix "arrow")) "Arrow Function"))
     (should-not (snippy--find-snippet-by-prefix "invalid"))))
 
-
-;; 6. Syntactic Transformation (VSCode Syntax -> Yasnippet)
-(ert-deftest snippy-tests-transform-snippet-variables ()
-  "Test variable extraction and standard date expansions work seamlessly."
-  ;; File Base expansion
-  (let ((buffer-file-name "/home/user/project/src/main.js"))
-    (should (string= (snippy-transform-snippet-body "$TM_FILENAME_BASE") "main")))
-  ;; Simple year test
-  (should (string-match-p "^[0-9]\\{4\\}$" (snippy-transform-snippet-body "$CURRENT_YEAR"))))
-
-(ert-deftest snippy-tests-transform-snippet-choices ()
-  "Ensure VSCode style multi-choice syntax gets converted into `yas-choose-value' logic."
-  (let ((input "${1|one,two,three|}")
-        (expected "${1:$$(yas-choose-value '(\"one\" \"two\" \"three\"))}"))
-    (should (string= (snippy-transform-snippet-body input) expected))))
-
-(ert-deftest snippy-tests-transform-snippet-placeholders ()
-  "Check that nested and mirrored identifiers optimize/deduplicate cleanly."
-  (let ((input "${1:foo} bar $1")
-        (expected "${1:foo} bar $1"))
-    (should (string= (snippy-transform-snippet-body input) expected))))
-
-
-;; 7. Completion At Point (CAPF) Validation
-(ert-deftest snippy-tests-capf-candidates ()
-  "Verify candidate engine extracts prefixes, annotations, and injects properties."
-  (let ((snippy--merged-snippets snippy-tests--mock-js-snippets)
-        (snippy--computed-candidates nil))
-    (snippy--compute-candidates)
-    (should (= (length snippy--computed-candidates) 3)) ; "clg", "afn", "arrow"
-    (let ((clg-cand (cl-find "clg" snippy--computed-candidates :test #'string=)))
-      (should clg-cand)
-      (should (string= (get-text-property 0 'snippy-name clg-cand) "Console log")))))
-
-
-;; 8. Minor Mode Lifecycle
-(ert-deftest snippy-tests-minor-mode-toggle ()
-  "Assert activation triggers updates and teardown clears cached buffer context."
+(ert-deftest snippy-tests-expand-unknown-prefix ()
+  "`snippy-expand' signals a `user-error' for an unknown prefix."
   (with-temp-buffer
-    (js-mode)
-    ;; Mock initialization configurations to prevent disk reads
-    (setq snippy--package-json-content snippy-tests--mock-package-json)
-    (let ((snippy-emacs-to-vscode-lang-alist '((js-mode "javascript" "jsdoc"))))
-      (cl-letf (((symbol-function 'snippy-refresh-snippets)
-                 (lambda ()
-                   (snippy--update-buffer-language)
-                   (setq snippy--merged-snippets snippy-tests--mock-js-snippets))))
+    (setq snippy--merged-snippets snippy-tests--mock-js-snippets)
+    (should-error (snippy-expand "nope") :type 'user-error)))
 
-        ;; Turn Mode On
+;;; 7. Transformation: Basics
+
+(ert-deftest snippy-tests-transform-choices ()
+  "Choices become a `yas-choose-value' field."
+  (should (string= (snippy-transform-snippet-body "${1|one,two,three|}")
+                   "${1:$$(yas-choose-value '(\"one\" \"two\" \"three\"))}")))
+
+(ert-deftest snippy-tests-transform-placeholder-dedup ()
+  "Repeated placeholders become mirrors of the first one."
+  (should (string= (snippy-transform-snippet-body "${1:foo} bar $1")
+                   "${1:foo} bar $1"))
+  (should (string= (snippy-transform-snippet-body "${1:foo} -> ${1:bar} -> $1")
+                   "${1:foo} -> $1 -> $1")))
+
+(ert-deftest snippy-tests-transform-mixed-syntax ()
+  "Variables, placeholders and choices are transformed together."
+  (with-temp-buffer
+    (let ((expected (format "fn ${1:name}(${2:$$(yas-choose-value '(\"a\" \"b\"))}) {\n\t%s\n\treturn $1;\n}"
+                            (buffer-name))))
+      (should (string= (snippy-transform-snippet-body
+                        "fn ${1:name}(${2|a,b|}) {\n\t$TM_FILENAME\n\treturn $1;\n}")
+                       expected)))))
+
+;;; 8. Transformation: Backticks
+
+(ert-deftest snippy-tests-transform-escapes-backticks ()
+  "Backticks are escaped so Yasnippet does not evaluate them."
+  (should (string= (snippy-transform-snippet-body "`${1}` $0") "\\`${1}\\` $0"))
+  (should (string= (snippy-transform-snippet-body "console.log(`${1:value}`);")
+                   "console.log(\\`${1:value}\\`);")))
+
+(ert-deftest snippy-tests-expand-backticks ()
+  "Snippets with backticks expand to literal backticks (markdown code, code block)."
+  (should (string= (snippy-tests--expand "`${1:x}` $0") "`x` "))
+  (should (string= (snippy-tests--expand ["```${1:language}" "$0" "```"])
+                   "```language\n\n```")))
+
+;;; 9. Transformation: Variables & Defaults
+
+(ert-deftest snippy-tests-transform-variables ()
+  "Known variables are substituted in $VAR and ${VAR} form."
+  (with-temp-buffer
+    (setq buffer-file-name "/home/user/project/src/main.js")
+    (should (string= (snippy-transform-snippet-body "$TM_FILENAME_BASE") "main"))
+    (should (string= (snippy-transform-snippet-body "${TM_FILENAME}") "main.js"))
+    (setq buffer-file-name nil))
+  (should (string-match-p "\\`[0-9]\\{4\\}\\'" (snippy-transform-snippet-body "$CURRENT_YEAR"))))
+
+(ert-deftest snippy-tests-transform-variable-defaults ()
+  "Empty or unknown variables fall back to their default."
+  (with-temp-buffer
+    ;; No region: TM_SELECTED_TEXT is empty
+    (should (string= (snippy-transform-snippet-body "${TM_SELECTED_TEXT:fallback}") "fallback"))
+    (should (string= (snippy-transform-snippet-body "${UNKNOWN_VAR:bar}") "bar"))
+    ;; Empty value without a default stays empty
+    (should (string= (snippy-transform-snippet-body "[$TM_SELECTED_TEXT]") "[]"))
+    ;; Unknown without a default is left alone
+    (should (string= (snippy-transform-snippet-body "$UNKNOWN_VAR") "$UNKNOWN_VAR"))))
+
+(ert-deftest snippy-tests-transform-variable-uses-value-over-default ()
+  "A non-empty value wins over the default."
+  (with-temp-buffer
+    (transient-mark-mode 1)
+    (insert "selected")
+    (set-mark (point-min))
+    (activate-mark)
+    (should (string= (snippy-transform-snippet-body "${TM_SELECTED_TEXT:fallback}") "selected"))))
+
+(ert-deftest snippy-tests-transform-nested-default ()
+  "A placeholder nested in a variable default survives (quarto link snippet)."
+  (with-temp-buffer
+    (should (string= (snippy-transform-snippet-body
+                      "[${TM_SELECTED_TEXT:${1:text}}](https://${2:link})$0")
+                     "[${1:text}](https://${2:link})$0")))
+  (should (string= (snippy-tests--expand "[${TM_SELECTED_TEXT:${1:text}}](https://${2:link})$0")
+                   "[text](https://link)")))
+
+;;; 10. Variable Values
+
+(ert-deftest snippy-tests-variable-value-no-file ()
+  "Without a file, file variables fall back to the buffer name or empty string."
+  (with-temp-buffer
+    (should (string= (snippy--get-variable-value "TM_FILENAME") (buffer-name)))
+    (should (string= (snippy--get-variable-value "TM_FILENAME_BASE") (buffer-name)))
+    (should (string= (snippy--get-variable-value "TM_FILEPATH") ""))
+    (should (string= (snippy--get-variable-value "RELATIVE_FILEPATH") ""))))
+
+(ert-deftest snippy-tests-variable-value-lines ()
+  "Line variables report the current line."
+  (with-temp-buffer
+    (insert "Line 1\nLine 2\nLine 3")
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (string= (snippy--get-variable-value "TM_LINE_INDEX") "1"))
+    (should (string= (snippy--get-variable-value "TM_LINE_NUMBER") "2"))
+    (should (string= (snippy--get-variable-value "TM_CURRENT_LINE") "Line 2"))))
+
+(ert-deftest snippy-tests-variable-value-workspace ()
+  "Workspace variables and RELATIVE_FILEPATH use the project root."
+  (with-temp-buffer
+    (setq buffer-file-name "/home/user/project/src/main.js")
+    (cl-letf (((symbol-function 'project-current)
+               (lambda (&rest _) '(transient . "/home/user/project/"))))
+      (should (string= (snippy--get-variable-value "RELATIVE_FILEPATH") "src/main.js"))
+      (should (string= (snippy--get-variable-value "WORKSPACE_NAME") "project"))
+      (should (string= (snippy--get-variable-value "WORKSPACE_FOLDER") "/home/user/project")))
+    (setq buffer-file-name nil)))
+
+(ert-deftest snippy-tests-variable-value-dates-and-randoms ()
+  "Dates, timestamps and random values have the formats the spec requires."
+  (should (string-match-p "\\`[0-9]\\{2\\}\\'" (snippy--get-variable-value "CURRENT_DATE")))
+  (should (string-match-p "\\`[0-9]\\{2\\}\\'" (snippy--get-variable-value "CURRENT_HOUR")))
+  (should (string-match-p "\\`[0-9]+\\'" (snippy--get-variable-value "CURRENT_SECONDS_UNIX")))
+  (should (string-match-p "\\`[0-9]\\{6\\}\\'" (snippy--get-variable-value "RANDOM")))
+  (should (string-match-p "\\`[0-9a-f]\\{6\\}\\'" (snippy--get-variable-value "RANDOM_HEX")))
+  (should (string-match-p
+           "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}\\'"
+           (snippy--get-variable-value "UUID")))
+  (should-not (snippy--get-variable-value "NOT_A_VARIABLE")))
+
+;;; 11. Completion Candidates
+
+(ert-deftest snippy-tests-capf-candidates ()
+  "Every prefix becomes a candidate carrying its snippet's properties."
+  (with-temp-buffer
+    (setq snippy--merged-snippets snippy-tests--mock-js-snippets)
+    (snippy--compute-candidates)
+    (should (= (length snippy--computed-candidates) 3)) ; clg, afn, arrow
+    (let ((clg (cl-find "clg" snippy--computed-candidates :test #'string=)))
+      (should (string= (get-text-property 0 'snippy-name clg) "Console log"))
+      (should (string= (get-text-property 0 'snippy-desc clg) "Log to console"))
+      (should (get-text-property 0 'snippy-snippet clg)))))
+
+(ert-deftest snippy-tests-capf-same-prefix-kept ()
+  "Different snippets sharing a prefix both stay; true duplicates go."
+  (with-temp-buffer
+    (setq snippy--merged-snippets '((A . ((prefix . "link") (body . "A")))
+                                    (B . ((prefix . "link") (body . "B")))
+                                    (C . ((prefix . ["dup" "dup"]) (body . "C")))))
+    (snippy--compute-candidates)
+    (should (= (cl-count "link" snippy--computed-candidates :test #'string=) 2))
+    (should (= (cl-count "dup" snippy--computed-candidates :test #'string=) 1))))
+
+(ert-deftest snippy-tests-capf-annotations-and-kind ()
+  "Annotations show the snippet name; the kind is `snippet'."
+  (let ((annot (plist-get snippy--capf-properties :annotation-function))
+        (kind (plist-get snippy--capf-properties :company-kind)))
+    (should (string= (funcall annot (propertize "clg" 'snippy-name "Console Log"))
+                     "  Console Log"))
+    (should (string= (funcall annot "clg") "  Snippet"))
+    (should (eq (funcall kind "clg") 'snippet))))
+
+(ert-deftest snippy-tests-doc-buffer ()
+  "The doc buffer shows the body and, when present, the description."
+  (unwind-protect
+      (progn
+        (with-current-buffer
+            (snippy--doc-buffer (propertize "x" 'snippy-snippet '((body . ["line 1" "line 2"]))
+                                            'snippy-desc "Describes it"))
+          (should (string-match-p "line 1\nline 2" (buffer-string)))
+          (should (string-match-p "Describes it" (buffer-string))))
+        ;; A nil description (e.g. JSON null) must not error
+        (with-current-buffer
+            (snippy--doc-buffer (propertize "x" 'snippy-snippet '((body . "body"))
+                                            'snippy-desc nil))
+          (should (string-match-p "body" (buffer-string)))
+          (should-not (string-match-p "----" (buffer-string)))))
+    (when (get-buffer "*snippy-doc*")
+      (kill-buffer "*snippy-doc*"))))
+
+;;; 12. Completion Exit
+
+(defconst snippy-tests--same-prefix-snippets
+  '((Markdown . ((prefix . "link") (body . "[${1:text}](${2:url})")))
+    (Quarto . ((prefix . "link") (body . "[${1:text}](https://${2:link})"))))
+  "Two snippets sharing a prefix, as in markdown.json and quarto.json.")
+
+(defun snippy-tests--exit (cand status)
+  "Insert CAND into a buffer, run the exit function with STATUS, return the text."
+  (with-temp-buffer
+    (setq snippy--merged-snippets snippy-tests--same-prefix-snippets)
+    (insert (substring-no-properties cand))
+    (funcall (plist-get snippy--capf-properties :exit-function) cand status)
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(ert-deftest snippy-tests-exit-expands-chosen-candidate ()
+  "Each same-prefix candidate expands its own snippet."
+  (let ((results (list (snippy-tests--exit
+                        (snippy-tests--candidate snippy-tests--same-prefix-snippets "link" 0)
+                        'finished)
+                       (snippy-tests--exit
+                        (snippy-tests--candidate snippy-tests--same-prefix-snippets "link" 1)
+                        'finished))))
+    (should (member "[text](url)" results))
+    (should (member "[text](https://link)" results))))
+
+(ert-deftest snippy-tests-exit-status ()
+  "Only `finished' and `sole' expand; `exact' leaves the prefix alone."
+  (let ((cand (snippy-tests--candidate snippy-tests--same-prefix-snippets "link")))
+    (should-not (string= (snippy-tests--exit cand 'finished) "link"))
+    (should-not (string= (snippy-tests--exit cand 'sole) "link"))
+    (should (string= (snippy-tests--exit cand 'exact) "link"))))
+
+(ert-deftest snippy-tests-exit-without-properties ()
+  "Without text properties the exit function falls back to a prefix lookup."
+  (should (string= (snippy-tests--exit "link" 'finished) "[text](url)"))
+  ;; Unknown prefix: nothing is deleted
+  (should (string= (snippy-tests--exit "zzz" 'finished) "zzz")))
+
+;;; 13. LSP Snippet Fix
+
+(ert-deftest snippy-tests-lsp-fix-transforms-strings ()
+  "With the fix on, VS Code strings passed to Yasnippet are transformed."
+  (unwind-protect
+      (progn
+        (snippy-fix-lsp-snippet-mode 1)
+        (with-temp-buffer
+          (yas-minor-mode 1)
+          (yas-expand-snippet "`${1:x}` $0")
+          (should (string= (buffer-substring-no-properties (point-min) (point-max))
+                           "`x` "))))
+    (snippy-fix-lsp-snippet-mode -1)))
+
+(ert-deftest snippy-tests-lsp-fix-no-double-transform ()
+  "Snippy's own snippets are not transformed a second time by the fix."
+  (unwind-protect
+      (progn
+        (snippy-fix-lsp-snippet-mode 1)
+        (should (string= (snippy-tests--expand "`${1:x}` $0") "`x` "))
+        (should-not snippy--expanding))
+    (snippy-fix-lsp-snippet-mode -1)))
+
+;;; 14. Minor Mode Lifecycle
+
+(ert-deftest snippy-tests-minor-mode-toggle ()
+  "Enabling loads snippets; disabling clears the buffer's state."
+  (let ((snippy--package-json-content snippy-tests--mock-package-json)
+        (snippy-emacs-to-vscode-lang-alist '((js-mode "javascript" "jsdoc"))))
+    (cl-letf (((symbol-function 'snippy-refresh-snippets)
+               (lambda ()
+                 (snippy--update-buffer-language)
+                 (setq snippy--merged-snippets snippy-tests--mock-js-snippets))))
+      (snippy-tests--in-mode 'js-mode
         (snippy-minor-mode 1)
         (should snippy-minor-mode)
         (should (equal snippy--buffer-language '("javascript" "jsdoc")))
         (should snippy--merged-snippets)
-
-        ;; Turn Mode Off
         (snippy-minor-mode -1)
         (should-not snippy-minor-mode)
         (should-not snippy--buffer-language)
         (should-not snippy--merged-snippets)))))
 
-;; 9. Deep Variable Resolution (snippy--get-variable-value)
-(ert-deftest snippy-tests-get-variable-value-fallback-and-bounds ()
-  "Verify variable resolution when no file is visiting, and check index positions."
+(ert-deftest snippy-tests-minor-mode-missing-package-json ()
+  "Without package.json the mode stays off instead of erroring."
+  (snippy-tests--with-snippet-dir nil
+    (let ((inhibit-message t))
+      (snippy-tests--in-mode 'js-mode
+        (snippy-minor-mode 1)
+        (should-not snippy-minor-mode)))))
+
+;;; 15. Escapes
+;; VS Code escapes $, } and \ with a backslash, and variable values are
+;; plain text.  Expansions here should match what VS Code inserts.
+
+(defun snippy-tests--expand-in-file (body file)
+  "Expand VS Code snippet BODY in a temp buffer visiting FILE; return the text."
   (with-temp-buffer
-    ;; Explicitly ensure buffer-file-name is nil
-    (setq buffer-file-name nil)
-    (should (string= (snippy--get-variable-value "TM_FILENAME") "Untitled"))
-    (should (string= (snippy--get-variable-value "TM_FILENAME_BASE") "Untitled"))
-    (should (string= (snippy--get-variable-value "TM_FILEPATH") ""))
+    (setq buffer-file-name file)
+    (unwind-protect
+        (progn
+          (yas-minor-mode 1)
+          (snippy-expand-snippet (list (cons 'body body)))
+          (buffer-substring-no-properties (point-min) (point-max)))
+      (set-buffer-modified-p nil)
+      (setq buffer-file-name nil))))
 
-    ;; Test text alignment metrics
-    (insert "Line 1\nLine 2\nLine 3")
-    (goto-char (point-min))
-    (forward-line 1) ; Move to Line 2
-    (should (string= (snippy--get-variable-value "TM_LINE_INDEX") "1"))
-    (should (string= (snippy--get-variable-value "TM_LINE_NUMBER") "2"))
-    (should (string= (snippy--get-variable-value "TM_CURRENT_LINE") "Line 2"))))
+(ert-deftest snippy-tests-escaped-variable ()
+  "An escaped \\$VAR stays literal instead of being substituted."
+  (with-temp-buffer
+    (setq buffer-file-name "/tmp/main.js")
+    (unwind-protect
+        (should (string= (snippy-transform-snippet-body "\\$TM_FILENAME") "\\$TM_FILENAME"))
+      (setq buffer-file-name nil)))
+  (should (string= (snippy-tests--expand-in-file "\\$TM_FILENAME ${TM_FILENAME}" "/tmp/main.js")
+                   "$TM_FILENAME main.js")))
 
-(ert-deftest snippy-tests-get-variable-value-dates-and-randoms ()
-  "Ensure date, Unix timestamps, and randomized generation meet spec formats."
-  (should (string-match-p "^[0-9]\\{2\\}$" (snippy--get-variable-value "CURRENT_DATE")))
-  (should (string-match-p "^[0-9]\\{2\\}$" (snippy--get-variable-value "CURRENT_HOUR")))
-  (should (string-match-p "^[0-9]+$" (snippy--get-variable-value "CURRENT_SECONDS_UNIX")))
-  ;; Hex validation
-  (should (string-match-p "^[0-9a-f]\\{6\\}$" (snippy--get-variable-value "RANDOM_HEX"))))
+(ert-deftest snippy-tests-escaped-brace-in-repeated-field ()
+  "An escaped \\} does not end a placeholder, even when it is repeated."
+  (should (string= (snippy-transform-snippet-body "${1:a\\}b} ${1:a\\}b}")
+                   "${1:a\\}b} $1"))
+  (should (string= (snippy-tests--expand "${1:a\\}b} ${1:a\\}b}") "a}b a}b")))
 
+(ert-deftest snippy-tests-escaped-variable-values ()
+  "Variable values are escaped so they are inserted literally."
+  (let ((kill-ring nil)
+        (interprogram-paste-function nil))
+    (kill-new "a `b` $1 } \\x")
+    (should (string= (snippy-transform-snippet-body "$CLIPBOARD")
+                     "a \\`b\\` \\$1 \\} \\\\x"))
+    ;; Inside a field: no Elisp evaluation, no extra field, no early close
+    (should (string= (snippy-tests--expand "x ${1:$CLIPBOARD} y")
+                     "x a `b` $1 } \\x y"))))
 
-;; 10. Advanced Syntactic Transformations (Edge Cases)
-(ert-deftest snippy-tests-transform-mixed-syntax ()
-  "Verify transformations on bodies containing mixed variables, placeholders, and choices."
-  (let ((input "fn ${1:name}(${2|a,b|}) {\n\t$TM_FILENAME\n\treturn $1;\n}")
-        ;; We simulate without a file back-ended buffer, so TM_FILENAME maps to "Untitled"
-        (expected "fn ${1:name}(${2:$$(yas-choose-value '(\"a\" \"b\"))}) {\n\tUntitled\n\treturn $1;\n}"))
-    (with-temp-buffer
-      (setq buffer-file-name nil)
-      (should (string= (snippy-transform-snippet-body input) expected)))))
+(ert-deftest snippy-tests-escaped-defaults-not-escaped ()
+  "Defaults are snippet syntax and keep their fields; only values are escaped."
+  (with-temp-buffer
+    (should (string= (snippy-transform-snippet-body "${TM_SELECTED_TEXT:${1:text}}")
+                     "${1:text}"))))
 
-(ert-deftest snippy-tests-transform-placeholder-deduplication-complex ()
-  "Ensure multiple instances of identical placeholder IDs convert subsequent hits to mirrors."
-  (let ((input "${1:foo} -> ${1:bar} -> $1")
-        (expected "${1:foo} -> $1 -> $1"))
-    (should (string= (snippy-transform-snippet-body input) expected))))
+(ert-deftest snippy-tests-backslashes-like-vscode ()
+  "Backslashes expand as in VS Code."
+  ;; Escaped backslash
+  (should (string= (snippy-tests--expand "a\\\\b") "a\\b"))
+  ;; Backslash before an ordinary character is literal
+  (should (string= (snippy-tests--expand "a\\xb") "a\\xb"))
+  ;; Backslash before a backtick is literal, and the backtick is not evaluated
+  (should (string= (snippy-tests--expand "\\`") "\\`")))
 
+(ert-deftest snippy-tests-repeated-placeholder-expansion ()
+  "Repeated placeholders all show the first default, as in VS Code."
+  (should (string= (snippy-tests--expand "${1:foo} ${1:bar}") "foo foo")))
 
-;; 11. CAPF Metadata Extraction & Annotations
-(ert-deftest snippy-tests-capf-properties-and-annotations ()
-  "Test annotation functions and structural properties assigned to candidates."
-  (let* ((cand "clg")
-         (propertized-cand (propertize cand
-                                       'snippy-name "Console Log"
-                                       'snippy-desc "Prints to stdout")))
-    ;; Test annotation property block logic extraction
-    (let ((annot-fun (plist-get snippy--capf-properties :annotation-function)))
-      (should (string= (funcall annot-fun propertized-cand) "  Console Log")))
+;;; 16. Known Limitations
+;; Remaining differences from VS Code that are deliberately not fixed.
+;; They are expected to fail; if one starts passing, the limitation was
+;; fixed and the test can move to the sections above.
 
-    ;; Test visual classification kind metadata
-    (let ((kind-fun (plist-get snippy--capf-properties :company-kind)))
-      (should (eq (funcall kind-fun propertized-cand) 'snippet)))))
+(ert-deftest snippy-tests-known-escaped-backslash-before-variable ()
+  "An escaped backslash before a variable should not escape the variable.
+VS Code inserts a literal backslash followed by the value."
+  :expected-result :failed
+  (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
+                   "\\main.js")))
 
+(ert-deftest snippy-tests-known-unknown-variable-placeholder ()
+  "An unknown variable should become a placeholder holding its name."
+  :expected-result :failed
+  (should (string= (snippy-tests--expand "$FOO") "FOO")))
 
-;; 12. Robustness Against Malformed/Empty Config structures
-(ert-deftest snippy-tests-empty-language-path-tolerance ()
-  "Verify path discovery does not crash when package data configurations are empty."
-  (let ((empty-data []))
-    (should-not (snippy--get-all-paths-for-language empty-data "javascript"))
-    (should-not (snippy--get-all-paths-for-language nil "python"))))
-
-(ert-deftest snippy-tests-unmapped-mode-fallback ()
-  "Ensure unmapped major modes fall back gracefully without breaking buffer states."
-  (let ((snippy-emacs-to-vscode-lang-alist nil)) ; Explicitly empty to guarantee fallback
-    (with-temp-buffer
-      (delay-mode-hooks (special-mode))
-      (snippy--update-buffer-language)
-      (if snippy-global-languages
-          (should (equal snippy--buffer-language snippy-global-languages))
-        (should-not snippy--buffer-language)))))
+(ert-deftest snippy-tests-known-escaped-comma-in-choice ()
+  "An escaped comma should stay inside a choice instead of splitting it."
+  :expected-result :failed
+  (should (string= (snippy-transform-snippet-body "${1|a\\,b,c|}")
+                   "${1:$$(yas-choose-value '(\"a,b\" \"c\"))}")))
 
 (provide 'snippy-tests)
 ;;; snippy-tests.el ends here

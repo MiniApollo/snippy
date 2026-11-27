@@ -125,7 +125,7 @@ Used for getting the snippet paths to read and the VScode engine version."
                   (insert-file-contents file)
                   (json-parse-buffer :object-type 'alist :null-object nil)))
           (snippy--check-engine-version))
-      (user-error "package.json not found.  Run `M-x snippy-install-or-update-snippets' to install snippets"))))
+      (user-error "Package.json not found.  Run `M-x snippy-install-or-update-snippets' to install snippets"))))
 
 ;;; Vscode engine check
 
