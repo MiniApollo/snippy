@@ -521,13 +521,22 @@ If called interactively, it clears the cache to force a fresh disk read."
 
     ;; 1. Handle Variables ($VAR, ${VAR}, or ${VAR:default})
     (setq result (replace-regexp-in-string
-                  "\\$\\([a-zA-Z_][a-zA-Z0-9_]*\\)\\|\\${\\([a-zA-Z_][a-zA-Z0-9_]*\\)\\(:.*?\\)?}"
+                  ;; More structured regex with rx macro.
+                  (rx (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
+                          (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
+                               (? ":" (group (* (or (seq "${" (* (not "}")) "}")
+                                                    (not "}")))))
+                               "}")))
                   (lambda (match)
                     (save-match-data
                       (let* ((var-name (or (match-string-no-properties 1 match)
                                            (match-string-no-properties 2 match)))
+                             (default (match-string-no-properties 3 match))
                              (val (snippy--get-variable-value var-name)))
-                        (if val val match))))
+                        (cond ((and val (not (string-empty-p val))) val)
+                              (default default)
+                              (val val)
+                              (t match)))))
                   result t t))
 
     ;; 2. Handle Choices ${1|a,b|}
