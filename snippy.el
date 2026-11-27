@@ -77,9 +77,6 @@
   "Global cache storing parsed snippet files.
 Keys are file paths, values are parsed alists.")
 
-(defvar snippy--expanding nil
-  "Non-nil while snippy expands its own, already transformed, snippet.")
-
 (defvar-local snippy--buffer-language nil
   "The language currently used by snippy in the local buffer.")
 
@@ -588,12 +585,12 @@ If called interactively, it clears the cache to force a fresh disk read."
 
 (defun snippy-expand-snippet (snippet)
   "Convert VSCode SNIPPET to Yasnippet and expand it."
-  (let* ((body-raw (alist-get 'body snippet))
-         (body-str (cond ((vectorp body-raw) (mapconcat #'identity body-raw "\n"))
-                         ((stringp body-raw) body-raw)
-                         (t "")))
-         (snippy--expanding t))
-    (yas-expand-snippet (snippy-transform-snippet-body body-str))))
+  (let ((body-raw (alist-get 'body snippet)))
+    (yas-expand-snippet
+     (snippy-transform-snippet-body
+      (cond ((vectorp body-raw) (mapconcat #'identity body-raw "\n"))
+            ((stringp body-raw) body-raw)
+            (t ""))))))
 
 (defun snippy-expand (prefix)
   "Expand snippet by PREFIX."
