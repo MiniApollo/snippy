@@ -447,7 +447,12 @@ If called interactively, it clears the cache to force a fresh disk read."
       ;; Randoms
       ("RANDOM" (format "%06d" (random 1000000)))
       ("RANDOM_HEX" (format "%06x" (random 16777215)))
-      ("UUID" (if (fboundp 'org-id-uuid) (org-id-uuid) (format "%06x%06x" (random 16777215) (random 16777215))))
+      ("UUID" (format "%04x%04x-%04x-4%03x-%04x-%04x%04x%04x"
+                      (random 65536) (random 65536)
+                      (random 65536)
+                      (random 4096)
+                      (logior #x8000 (random 16384))
+                      (random 65536) (random 65536) (random 65536)))
 
       ;; Fallback
       (_ nil))))
