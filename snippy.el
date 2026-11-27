@@ -138,7 +138,7 @@ Used for getting the snippet paths to read and the VScode engine version."
     (cond
      ((null current-engine-version)
       (lwarn 'snippy :warning
-             "Snippy: Could not determine VSCode version from package.json."))
+             "Could not determine VSCode version from package.json."))
      ((version< current-engine-version snippy--min-vscode-version)
       (lwarn 'snippy :warning
              "VSCode version %s is below requirement %s. Some features may not work."
@@ -610,7 +610,7 @@ Optional argument INTERACTIVE specifies whether the call is interactive."
                  ,@snippy--capf-properties)))))
 
 (defun snippy--turn-on ()
-  "Enable `snippy-minor-mode` only in file-visiting programming or text buffers."
+  "Enable `snippy-minor-mode' in programming or text buffers."
   (when (and (not (minibufferp))
              ;; Only enable in "real" content buffers (Prog or Text)
              (derived-mode-p 'prog-mode 'text-mode)
