@@ -660,7 +660,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
           (unless (eq major-mode mode)
             (condition-case nil
                 (delay-mode-hooks (funcall mode))
-              (error (fundamental-mode))))
+              (error (delay-mode-hooks (fundamental-mode)))))
           (ignore-errors (font-lock-ensure))
           (setq-local cursor-type nil)
           (read-only-mode 1)
