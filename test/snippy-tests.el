@@ -891,6 +891,19 @@ The prompt is replaced by a stub that picks the first choice."
   "Repeated placeholders all show the first default, as in VS Code."
   (should (string= (snippy-tests--expand "${1:foo} ${1:bar}") "foo foo")))
 
+(ert-deftest snippy-tests-no-elisp-from-snippets ()
+  "`$(' in a snippet is literal text and never runs Elisp."
+  (let ((ran nil))
+    (cl-letf (((symbol-function 'snippy-tests--evil) (lambda () (setq ran t) "x")))
+      (should (string= (snippy-tests--expand "<${1:$$(snippy-tests--evil)}>")
+                       "<$$(snippy-tests--evil)>"))
+      (should (string= (snippy-tests--expand "<${1:${2:$(snippy-tests--evil)}}>")
+                       "<$(snippy-tests--evil)>"))
+      (should (string= (snippy-tests--expand "echo $(pwd) ${1:x};") "echo $(pwd) x;"))
+      (should (string= (snippy-tests--expand "\\$(a)") "$(a)"))
+      (should (equal (snippy-tests--choices "${1|$(pwd),b|}") '("$(pwd)" "b")))
+      (should-not ran))))
+
 ;;; 16. Limitations
 ;; Deliberate differences from VS Code.  These tests pin the current
 ;; behavior so it doesn't change by accident.

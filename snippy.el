@@ -634,15 +634,25 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
            result))
 
     ;; Placeholders: keep the first ${N:default}, mirror ${N} and later ones as $N.
+    (setq result
+          (snippy--replace-matches
+           (rx "${" (group (+ digit))
+               (? ":" (group (* (or (seq "\\" anything) (not (in "\\}"))))))
+               "}")
+           (lambda (match id default)
+             (if (or (null default) (member id seen-ids))
+                 (concat "$" id)
+               (push id seen-ids)
+               match))
+           result))
+
+    ;; `$(' is literal text in VSCode but Elisp code in Yasnippet: escape it.
+    ;; Escape pairs and the choice fields made above are kept as they are.
     (snippy--replace-matches
-     (rx "${" (group (+ digit))
-         (? ":" (group (* (or (seq "\\" anything) (not (in "\\}"))))))
-         "}")
-     (lambda (match id default)
-       (if (or (null default) (member id seen-ids))
-           (concat "$" id)
-         (push id seen-ids)
-         match))
+     (rx (or (seq "\\" anything)
+             (seq "${" (+ digit) ":$$(yas-choose-value ")
+             (seq "$(")))
+     (lambda (match) (if (equal match "$(") "\\$(" match))
      result)))
 
 (defun snippy-expand-snippet (snippet)
