@@ -550,10 +550,10 @@ group that did not match).  Its result is inserted literally."
   "Turn VSCode CHOICE into an Elisp string literal safe inside Yasnippet.
 Escaped commas in CHOICE are expected to be hidden as NUL characters."
   (replace-regexp-in-string
-   (rx (any "\\{}$`"))
+   (rx (in "\\{}$`"))
    (lambda (c) (if (equal c "\\") "\\\\" (format "\\\\%03o" (aref c 0))))
    (prin1-to-string
-    (replace-regexp-in-string (rx "\\" (group (any "\\,|`"))) "\\1"
+    (replace-regexp-in-string (rx "\\" (group (in "\\,|`"))) "\\1"
                               (string-replace "\0" "," choice)))
    t t))
 
@@ -565,12 +565,12 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
     ;; Transforms like ${1/re/fmt/flags} aren't supported: drop them, keeping ${1}.
     (setq result
           (snippy--replace-matches
-           (rx "${" (group (+ (any "a-zA-Z0-9_")))
-               "/" (* (or (seq "\\" anything) (not (any "\\/"))))
+           (rx "${" (group (+ (in "a-zA-Z0-9_")))
+               "/" (* (or (seq "\\" anything) (not (in "\\/"))))
                "/" (* (or (seq "\\" anything)
                           (seq "${" (* (not "}")) "}")
-                          (not (any "\\/"))))
-               "/" (* (any "a-z")) "}")
+                          (not (in "\\/"))))
+               "/" (* (in "a-z")) "}")
            (lambda (_match name) (format "${%s}" name))
            result))
 
@@ -578,18 +578,18 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
     (setq result
           (snippy--replace-matches
            (rx (? (group "\\"))
-               (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
-                   (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
+               (or (seq "$" (group (in "a-zA-Z_") (* (in "a-zA-Z0-9_"))))
+                   (seq "${" (group (in "a-zA-Z_") (* (in "a-zA-Z0-9_")))
                         (? ":" (group (* (or (seq "\\" anything)
                                              (seq "${" (* (not "}")) "}")
-                                             (not (any "\\}"))))))
+                                             (not (in "\\}"))))))
                         "}")))
            (lambda (match escaped name braced-name default)
              (let ((val (unless escaped
                           (snippy--get-variable-value (or name braced-name)))))
                (cond ((and val (not (string-empty-p val)))
                       ;; Values are plain text: escape Yasnippet syntax.
-                      (replace-regexp-in-string (rx (any "\\$`}")) "\\\\\\&" val))
+                      (replace-regexp-in-string (rx (in "\\$`}")) "\\\\\\&" val))
                      (escaped match)
                      (t (or default val match)))))
            result))
@@ -598,7 +598,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
     (setq result
           (snippy--replace-matches
            (rx "${" (group (+ digit)) "|"
-               (group (* (or (seq "\\" anything) (not (any "\\|")))))
+               (group (* (or (seq "\\" anything) (not (in "\\|")))))
                "|}")
            (lambda (_match index text)
              (format "${%s:$$(yas-choose-value '(%s))}"
@@ -612,7 +612,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
     ;; Placeholders: keep the first ${N:default}, mirror ${N} and later ones as $N.
     (snippy--replace-matches
      (rx "${" (group (+ digit))
-         (? ":" (group (* (or (seq "\\" anything) (not (any "\\}"))))))
+         (? ":" (group (* (or (seq "\\" anything) (not (in "\\}"))))))
          "}")
      (lambda (match id default)
        (if (or (null default) (member id seen-ids))
