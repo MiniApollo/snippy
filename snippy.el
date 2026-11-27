@@ -93,14 +93,14 @@ Keys are file paths, values are parsed alists.")
 
 (defun snippy--get-snippet-dir ()
   "Return snippet directory."
-  (expand-file-name (cdr snippy-source) snippy-install-dir))
+  (expand-file-name (cdr snippy-source)
+                    (or snippy-install-dir user-emacs-directory)))
 
 (defun snippy-install-or-update-snippets ()
   "Install or update snippet git repo in `snippy-install-dir'.
 If `snippy-install-dir' is nil, it defaults to `user-emacs-directory`."
   (interactive)
-  (let* ((base (or snippy-install-dir user-emacs-directory))
-         (dest (expand-file-name (cdr snippy-source) base)))
+  (let ((dest (snippy--get-snippet-dir)))
     (if (file-directory-p dest)
         (let ((default-directory dest))
           (message "Pulling updates in %s..." dest)
