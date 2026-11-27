@@ -630,6 +630,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
                snippet)
              args))))
 
+;;;###autoload
 (define-minor-mode snippy-fix-lsp-snippet-mode
   "Toggle VSCode to Yasnippet transformation for Eglot snippets."
   :global t
