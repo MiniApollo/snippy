@@ -77,6 +77,11 @@
   "Global cache storing parsed snippet files.
 Keys are file paths, values are parsed alists.")
 
+(defvar snippy--language-cache (make-hash-table :test 'equal)
+  "Cache of (MERGED-SNIPPETS . CANDIDATES) shared between buffers.
+Keys are values of `snippy--buffer-language', so buffers using the same
+languages reuse one merged snippet list and one candidate list.")
+
 (defvar-local snippy--buffer-language nil
   "The language currently used by snippy in the local buffer.")
 
@@ -103,6 +108,7 @@ If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'."
           (message "Pulling updates in %s..." dest)
           (start-process "Snippy-git-pull" nil "git" "pull")
           (clrhash snippy--file-cache)
+          (clrhash snippy--language-cache)
           (setq snippy--package-json-content nil))
       (message "Cloning %s to %s..." (car snippy-source) dest)
       (with-temp-buffer
@@ -110,6 +116,7 @@ If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'."
             (progn
               (message "Finished cloning to %s" dest)
               (clrhash snippy--file-cache)
+              (clrhash snippy--language-cache)
               (setq snippy--package-json-content nil))
           (message "Git clone failed: %s" (string-trim (buffer-string))))))))
 
@@ -391,28 +398,35 @@ If called interactively, it clears the cache to force a fresh disk read."
   (interactive)
   (when (called-interactively-p 'any)
     (clrhash snippy--file-cache)
+    (clrhash snippy--language-cache)
     (message "Snippy: Cache cleared."))
   (snippy--update-buffer-language)
-  (setq snippy--merged-snippets
-        (cl-loop with dir = (snippy--get-snippet-dir)
-                 for suffix in (snippy--get-current-language-path)
-                 for full-path = (expand-file-name suffix dir)
-                 if (file-exists-p full-path)
-                 append (or (gethash full-path snippy--file-cache)
-                            (condition-case err
-                                (let ((parsed-data (with-temp-buffer
-                                                     (insert-file-contents full-path)
-                                                     (json-parse-buffer :object-type 'alist
-                                                                        :null-object nil))))
-                                  (puthash full-path parsed-data snippy--file-cache)
-                                  parsed-data)
-                              (error
-                               (message "Snippy: Skipping %s: %s"
-                                        full-path (error-message-string err))
-                               nil)))
-                 else
-                 do (message "Skipping: %s (not found)" full-path)))
-  (snippy--compute-candidates))
+  (if-let* ((cached (gethash snippy--buffer-language snippy--language-cache)))
+      (setq snippy--merged-snippets (car cached)
+            snippy--computed-candidates (cdr cached))
+    (setq snippy--merged-snippets
+          (cl-loop with dir = (snippy--get-snippet-dir)
+                   for suffix in (snippy--get-current-language-path)
+                   for full-path = (expand-file-name suffix dir)
+                   if (file-exists-p full-path)
+                   append (or (gethash full-path snippy--file-cache)
+                              (condition-case err
+                                  (let ((parsed-data (with-temp-buffer
+                                                       (insert-file-contents full-path)
+                                                       (json-parse-buffer :object-type 'alist
+                                                                          :null-object nil))))
+                                    (puthash full-path parsed-data snippy--file-cache)
+                                    parsed-data)
+                                (error
+                                 (message "Snippy: Skipping %s: %s"
+                                          full-path (error-message-string err))
+                                 nil)))
+                   else
+                   do (message "Skipping: %s (not found)" full-path)))
+    (snippy--compute-candidates)
+    (puthash snippy--buffer-language
+             (cons snippy--merged-snippets snippy--computed-candidates)
+             snippy--language-cache)))
 
 (defun snippy--find-snippet-by-prefix (prefix)
   "Return the first snippet entry where the prefix matches PREFIX."
@@ -740,9 +754,13 @@ completion to snippy's candidates."
                  ,@snippy--capf-properties)))))
 
 (defun snippy--turn-on ()
-  "Enable `snippy-minor-mode' in programming, text or config buffers."
+  "Enable `snippy-minor-mode' in programming, text or config buffers.
+Also enable it in any mode listed in `snippy-emacs-to-vscode-lang-alist'."
   (when (and (not (minibufferp))
-             (derived-mode-p 'prog-mode 'text-mode 'conf-mode)
+             ;; Only enable in "real" content buffers, or explicitly mapped modes
+             (or (derived-mode-p 'prog-mode 'text-mode 'conf-mode)
+                 (assq major-mode snippy-emacs-to-vscode-lang-alist))
+             ;; Prevent infinite loops or redundant checks
              (not snippy-minor-mode))
     (snippy-minor-mode t)))
 
