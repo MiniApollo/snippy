@@ -555,13 +555,31 @@ If called interactively, it clears the cache to force a fresh disk read."
 
     ;; 2. Handle Choices ${1|a,b|}
     (setq result (replace-regexp-in-string
-                  "\\${\\([0-9]+\\)|\\(.*?\\)|}"
+                  (rx "${" (group (+ digit)) "|"
+                      (group (* (or (seq "\\" anything) (not (any "\\|")))))
+                      "|}")
                   (lambda (match)
                     (save-match-data
                       (let* ((index (match-string-no-properties 1 match))
-                             (choices (split-string (match-string-no-properties 2 match) "," t "[ \t\n\r]+"))
-                             (lisp-list (format "'(%s)" (mapconcat #'prin1-to-string choices " "))))
-                        (format "${%s:$$(yas-choose-value %s)}" index lisp-list))))
+                             ;; Hide escaped commas so they don't split a choice
+                             (text (string-replace "\\," "\0"
+                                                   (match-string-no-properties 2 match)))
+                             (choices (mapcar (lambda (c) (string-replace "\0" "," c))
+                                              (split-string text "," t "[ \t\n\r]+"))))
+                        (format "${%s:$$(yas-choose-value '(%s))}"
+                                index
+                                (mapconcat
+                                 (lambda (choice)
+                                   (replace-regexp-in-string
+                                    "[\\{}$`]"
+                                    (lambda (c)
+                                      (if (equal c "\\")
+                                          "\\\\"
+                                        (format "\\\\%03o" (string-to-char c))))
+                                    (prin1-to-string
+                                     (replace-regexp-in-string "\\\\\\([\\\\,|`]\\)" "\\1" choice))
+                                    t t))
+                                 choices " ")))))
                   result t t))
 
     ;; 3. Handle Placeholders and Deduplication
