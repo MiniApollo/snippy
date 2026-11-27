@@ -390,7 +390,7 @@ If called interactively, it clears the cache to force a fresh disk read."
                  append (or (gethash full-path snippy--file-cache)
                             (let ((parsed-data (with-temp-buffer
                                                  (insert-file-contents full-path)
-                                                 (json-parse-buffer :object-type 'alist))))
+                                                 (json-parse-buffer :object-type 'alist :null-object nil))))
                               (puthash full-path parsed-data snippy--file-cache)
                               parsed-data))
                  else
