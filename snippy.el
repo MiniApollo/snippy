@@ -446,7 +446,7 @@ If called interactively, it clears the cache to force a fresh disk read."
 
       ;; Randoms
       ("RANDOM" (format "%06d" (random 1000000)))
-      ("RANDOM_HEX" (format "%06x" (random 16777215)))
+      ("RANDOM_HEX" (format "%06x" (random #x1000000)))
       ("UUID" (format "%04x%04x-%04x-4%03x-%04x-%04x%04x%04x"
                       (random 65536) (random 65536)
                       (random 65536)
