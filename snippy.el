@@ -388,11 +388,17 @@ If called interactively, it clears the cache to force a fresh disk read."
                  for full-path = (expand-file-name suffix dir)
                  if (file-exists-p full-path)
                  append (or (gethash full-path snippy--file-cache)
-                            (let ((parsed-data (with-temp-buffer
-                                                 (insert-file-contents full-path)
-                                                 (json-parse-buffer :object-type 'alist :null-object nil))))
-                              (puthash full-path parsed-data snippy--file-cache)
-                              parsed-data))
+                            (condition-case err
+                                (let ((parsed-data (with-temp-buffer
+                                                     (insert-file-contents full-path)
+                                                     (json-parse-buffer :object-type 'alist
+                                                                        :null-object nil))))
+                                  (puthash full-path parsed-data snippy--file-cache)
+                                  parsed-data)
+                              (error
+                               (message "Snippy: Skipping %s: %s"
+                                        full-path (error-message-string err))
+                               nil)))
                  else
                  do (message "Skipping: %s (not found)" full-path)))
   (snippy--compute-candidates))
