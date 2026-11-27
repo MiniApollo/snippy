@@ -409,43 +409,88 @@ If called interactively, it clears the cache to force a fresh disk read."
 
 ;;; Snippet Expansion
 
-(defun snippy--get-variable-value (var-name)
-  "Resolves VSCode variables to their Emacs string values based on VAR-NAME."
-  (let ((file-name (buffer-file-name)))
-    (pcase var-name
-      ("TM_SELECTED_TEXT" (if (use-region-p) (buffer-substring-no-properties (region-beginning) (region-end)) ""))
-      ("TM_CURRENT_LINE" (or (and (thing-at-point 'line t)
-                                  (string-trim-right (thing-at-point 'line t) "\n"))
-                             ""))
-      ("TM_CURRENT_WORD" (or (thing-at-point 'word t) ""))
-      ("TM_LINE_INDEX" (number-to-string (1- (line-number-at-pos))))
-      ("TM_LINE_NUMBER" (number-to-string (line-number-at-pos)))
-      ("TM_FILENAME" (if file-name (file-name-nondirectory file-name) "Untitled"))
-      ("TM_FILENAME_BASE" (if file-name (file-name-base file-name) "Untitled"))
-      ("TM_DIRECTORY" (if file-name (file-name-directory file-name) default-directory))
-      ("TM_DIRECTORY_BASE" (file-name-nondirectory (directory-file-name (if file-name (file-name-directory file-name) default-directory))))
-      ("TM_FILEPATH" (or file-name ""))
-      ("RELATIVE_FILEPATH" (if file-name (file-relative-name file-name) ""))
-      ("CLIPBOARD" (if kill-ring (current-kill 0) ""))
-      ("WORKSPACE_NAME" (if (project-current) (file-name-nondirectory (directory-file-name (project-root (project-current)))) "No Workspace"))
-      ("WORKSPACE_FOLDER" (if (project-current) (project-root (project-current)) default-directory))
+(defun snippy--comment-syntax-p (opener)
+  "Return non-nil if OPENER starts a comment in the current buffer's syntax table."
+  (let ((table (syntax-table)))
+    (with-temp-buffer
+      (set-syntax-table table)
+      (insert opener " x")
+      (nth 4 (syntax-ppss)))))
 
-      ;; Dates
-      ("CURRENT_YEAR" (format-time-string "%Y"))
-      ("CURRENT_YEAR_SHORT" (format-time-string "%y"))
-      ("CURRENT_MONTH" (format-time-string "%m"))
-      ("CURRENT_MONTH_NAME" (format-time-string "%B"))
+(defun snippy--get-variable-value (var-name)
+  "Return the Emacs string value of VS Code snippet variable VAR-NAME, or nil."
+  (let* ((file-name (buffer-file-name))
+         (dir (directory-file-name
+               (if file-name (file-name-directory file-name) default-directory)))
+         (project (and (member var-name '("WORKSPACE_NAME" "WORKSPACE_FOLDER"
+                                          "RELATIVE_FILEPATH"))
+                       (project-current)))
+         (root (and project
+                    (directory-file-name (expand-file-name (project-root project))))))
+    (pcase var-name
+      ;; Selection, line and word
+      ("TM_SELECTED_TEXT"
+       (if (use-region-p)
+           (buffer-substring-no-properties (region-beginning) (region-end))
+         ""))
+      ("TM_CURRENT_LINE"
+       (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
+      ("TM_CURRENT_WORD" (or (thing-at-point 'word t) ""))
+      ("TM_LINE_INDEX"   (number-to-string (1- (line-number-at-pos nil t))))
+      ("TM_LINE_NUMBER"  (number-to-string (line-number-at-pos nil t)))
+
+      ;; Files and directories
+      ("TM_FILENAME"      (if file-name (file-name-nondirectory file-name) (buffer-name)))
+      ("TM_FILENAME_BASE" (if file-name (file-name-base file-name) (buffer-name)))
+      ("TM_DIRECTORY"      dir)
+      ("TM_DIRECTORY_BASE" (file-name-nondirectory dir))
+      ("TM_FILEPATH"       (or file-name ""))
+      ("RELATIVE_FILEPATH"
+       (cond ((null file-name) "")
+             (root (file-relative-name file-name root))
+             (t (file-name-nondirectory file-name))))
+
+      ;; Clipboard
+      ("CLIPBOARD"
+       (or (ignore-errors (substring-no-properties (current-kill 0))) ""))
+
+      ;; Workspace
+      ("WORKSPACE_NAME"   (if root (file-name-nondirectory root) "No Workspace"))
+      ("WORKSPACE_FOLDER" (or root dir))
+
+      ;; Comments
+      ("LINE_COMMENT"
+       (cond ((string-empty-p (string-trim (or comment-end "")))
+              (string-trim (or comment-start "")))
+             ((snippy--comment-syntax-p "//") "//")
+             ;; Block-only language (CSS, HTML): no line comment exists.
+             (t nil)))
+      ("BLOCK_COMMENT_START"
+       (if (snippy--comment-syntax-p "/*")
+           "/*"
+         (string-trim (or comment-start ""))))
+      ("BLOCK_COMMENT_END"
+       (if (snippy--comment-syntax-p "/*")
+           "*/"
+         (string-trim (or comment-end ""))))
+
+      ;; Dates (localized according to `system-time-locale')
+      ("CURRENT_YEAR"             (format-time-string "%Y"))
+      ("CURRENT_YEAR_SHORT"       (format-time-string "%y"))
+      ("CURRENT_MONTH"            (format-time-string "%m"))
+      ("CURRENT_MONTH_NAME"       (format-time-string "%B"))
       ("CURRENT_MONTH_NAME_SHORT" (format-time-string "%b"))
-      ("CURRENT_DATE" (format-time-string "%d"))
-      ("CURRENT_DAY_NAME" (format-time-string "%A"))
-      ("CURRENT_DAY_NAME_SHORT" (format-time-string "%a"))
-      ("CURRENT_HOUR" (format-time-string "%H"))
-      ("CURRENT_MINUTE" (format-time-string "%M"))
-      ("CURRENT_SECOND" (format-time-string "%S"))
-      ("CURRENT_SECONDS_UNIX" (format-time-string "%s"))
+      ("CURRENT_DATE"             (format-time-string "%d"))
+      ("CURRENT_DAY_NAME"         (format-time-string "%A"))
+      ("CURRENT_DAY_NAME_SHORT"   (format-time-string "%a"))
+      ("CURRENT_HOUR"             (format-time-string "%H"))
+      ("CURRENT_MINUTE"           (format-time-string "%M"))
+      ("CURRENT_SECOND"           (format-time-string "%S"))
+      ("CURRENT_SECONDS_UNIX"     (format-time-string "%s"))
+      ("CURRENT_TIMEZONE_OFFSET"  (format-time-string "%:z"))
 
       ;; Randoms
-      ("RANDOM" (format "%06d" (random 1000000)))
+      ("RANDOM"     (format "%06d" (random 1000000)))
       ("RANDOM_HEX" (format "%06x" (random #x1000000)))
       ("UUID" (format "%04x%04x-%04x-4%03x-%04x-%04x%04x%04x"
                       (random 65536) (random 65536)
@@ -454,7 +499,7 @@ If called interactively, it clears the cache to force a fresh disk read."
                       (logior #x8000 (random 16384))
                       (random 65536) (random 65536) (random 65536)))
 
-      ;; Fallback
+      ;; Unknown variable: let the caller leave it as-is
       (_ nil))))
 
 (defun snippy-transform-snippet-body (body-str)
