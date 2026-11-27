@@ -122,7 +122,7 @@ Used for getting the snippet paths to read and the VScode engine version."
         (setq snippy--package-json-content
               (with-temp-buffer
                 (insert-file-contents file)
-                (json-parse-buffer :object-type 'alist)))
+                (json-parse-buffer :object-type 'alist :null-object nil)))
       (user-error "Snippy: package.json not found.  Run `M-x snippy-install-or-update-snippets' first"))))
 
 ;;; Vscode engine check
