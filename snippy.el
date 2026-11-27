@@ -688,10 +688,7 @@ ARGS are the remaining arguments passed to ORIG-FUN."
             (when (called-interactively-p 'any)
               (message "Snippy minor mode enabled")))
         (error
-         (setq snippy-minor-mode nil
-               snippy--buffer-language nil
-               snippy--merged-snippets nil
-               snippy--computed-candidates nil)
+         (snippy-minor-mode -1)
          (message "Snippy: Failed to initialize: %s" (error-message-string err))))
     (setq snippy--buffer-language nil
           snippy--merged-snippets nil
