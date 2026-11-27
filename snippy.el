@@ -610,23 +610,25 @@ If called interactively, it clears the cache to force a fresh disk read."
 
 ;;; Yasnippet Eglot Fix
 
-(defun snippy--fix-lsp-yasnippet (orig-fun snippet &rest args)
-  "Intercept and transform SNIPPET from VSCode style to Yasnippet.
-ORIG-FUN is the original function being advised.
-ARGS are the remaining arguments passed to ORIG-FUN."
-  (let ((transformed-body (if (and (stringp snippet) (not snippy--expanding))
-                              (snippy-transform-snippet-body snippet)
-                            snippet)))
-    (apply orig-fun transformed-body args)))
+(defun snippy--wrap-eglot-expansion-fn (fn)
+  "Wrap Eglot's snippet expansion FN to convert VS Code syntax first."
+  (when fn
+    (lambda (snippet &rest args)
+      (apply fn
+             (if (stringp snippet)
+                 (snippy-transform-snippet-body snippet)
+               snippet)
+             args))))
 
-;;;###autoload
 (define-minor-mode snippy-fix-lsp-snippet-mode
-  "Toggle VSCode to Yasnippet transformation for LSP server snippets."
+  "Toggle VSCode to Yasnippet transformation for Eglot snippets."
   :global t
   :group 'snippy
   (if snippy-fix-lsp-snippet-mode
-      (advice-add 'yas-expand-snippet :around #'snippy--fix-lsp-yasnippet)
-    (advice-remove 'yas-expand-snippet #'snippy--fix-lsp-yasnippet)))
+      (advice-add 'eglot--snippet-expansion-fn :filter-return
+                  #'snippy--wrap-eglot-expansion-fn)
+    (advice-remove 'eglot--snippet-expansion-fn
+                   #'snippy--wrap-eglot-expansion-fn)))
 
 ;;; Completion At Point (CAPF)
 
