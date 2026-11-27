@@ -125,7 +125,7 @@ Used for getting the snippet paths to read and the VScode engine version."
                   (insert-file-contents file)
                   (json-parse-buffer :object-type 'alist :null-object nil)))
           (snippy--check-engine-version))
-      (user-error "Package.json not found.  Run `M-x snippy-install-or-update-snippets' to install snippets"))))
+      (user-error "The package.json not found.  Run `M-x snippy-install-or-update-snippets' to install snippets"))))
 
 ;;; Vscode engine check
 
@@ -156,21 +156,26 @@ Used for getting the snippet paths to read and the VScode engine version."
     (markdown-mode "markdown")
     (markdown-ts-mode "markdown")
     (gfm-mode "markdown")
+
+    ;; TeX / LaTeX (built-in modes and AUCTeX)
     (latex-mode "tex")
+    (LaTeX-mode "tex")
     (tex-mode "tex")
     (plain-tex-mode "plaintex")
+    (plain-TeX-mode "plaintex")
+    (bibtex-mode "bib" "bibtex")
+
+    ;; HTML
     (html-mode "html")
     (html-ts-mode "html")
     (mhtml-mode "html")
     (mhtml-ts-mode "html")
     (web-mode "html")
-    (bibtex-mode "bib" "bibtex")
 
     ;; C / C++
     (c-mode "c" "cdoc")
     (c-ts-mode "c" "cdoc")
     (c++-mode "cpp" "cppdoc")
-    (cpp-mode "cpp")
     (c++-ts-mode "cpp" "cppdoc")
 
     ;; C#
@@ -178,7 +183,6 @@ Used for getting the snippet paths to read and the VScode engine version."
     (csharp-ts-mode "csharp" "cs" "csharpdoc")
 
     (editorconfig-mode "editorconfig")
-    (git-commit-mode "gitcommit" "NeogitCommitMessage")
     (ejs-mode "ejs")
     (eruby-mode "eruby")
     (erlang-mode "erlang")
@@ -238,6 +242,8 @@ Used for getting the snippet paths to read and the VScode engine version."
     (julia-mode "julia")
     (astro-mode "astro")
     (astro-ts-mode "astro")
+
+    ;; Clojure (no snippets in friendly-snippets; kept for other sources)
     (clojure-mode "clojure")
     (clojure-ts-mode "clojure")
 
@@ -249,12 +255,10 @@ Used for getting the snippet paths to read and the VScode engine version."
     (less-css-mode "less")
     (stylus-mode "stylus")
 
-    ;; JavaScript / JSON
+    ;; JavaScript
     (js-mode "javascript" "jsdoc")
     (js2-mode "javascript")
     (js-ts-mode "javascript" "jsdoc")
-    (js-json-mode "javascript")
-    (json-ts-mode "javascript")
     (rjsx-mode "javascriptreact")
 
     ;; TypeScript
@@ -325,11 +329,12 @@ Used for getting the snippet paths to read and the VScode engine version."
     (jekyll-mode "jekyll")
     (kivy-mode "kivy")
     (liquid-mode "liquid")
-    (artbollocks-mode "loremipsum")
     (mint-mode "mint")
     (norg-mode "norg")
     (nushell-mode "nu"))
-  "Alist mapping Emacs major modes to a list of VS Code language identifiers."
+  "Alist mapping Emacs major modes to a list of VS Code language identifiers.
+Each entry is (MAJOR-MODE LANGUAGE...).  The lookup uses the exact value
+of `major-mode', so derived modes need their own entry."
   :type '(alist :key-type symbol :value-type (repeat string))
   :group 'snippy)
 
