@@ -70,6 +70,8 @@
 (defconst snippy--min-vscode-version "1.11.0"
   "The minimum VSCode engine version required.")
 
+(defvar snippy-minor-mode) ; Defined by `define-minor-mode' below.
+
 (defvar snippy--package-json-content nil
   "Package json file content parsed as an alist.")
 
@@ -422,7 +424,7 @@ If called interactively, it clears the cache to force a fresh disk read."
                                           full-path (error-message-string err))
                                  nil)))
                    else
-                   do (message "Skipping: %s (not found)" full-path)))
+                   do (message "Snippy: Skipping %s (not found)" full-path)))
     (snippy--compute-candidates)
     (puthash snippy--buffer-language
              (cons snippy--merged-snippets snippy--computed-candidates)
