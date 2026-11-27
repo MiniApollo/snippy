@@ -441,6 +441,14 @@ The prompt is replaced by a stub that picks the first choice."
                    "${1:$$(yas-choose-value '(\"x\" \"y\" \"z\"))}"))
   (should (equal (snippy-tests--choices "${1|a\\,b,c|}") '("a,b" "c"))))
 
+(ert-deftest snippy-tests-choice-only-spaces-kept ()
+  "A choice of only spaces is kept (markdown task list)."
+  (should (equal (snippy-tests--choices "[${1| ,x|}]") '(" " "x")))
+  (should (string= (snippy-transform-snippet-body "${1| ,x|}")
+                   "${1:$$(yas-choose-value '(\" \" \"x\"))}"))
+  ;; Empty choices are still dropped
+  (should (equal (snippy-tests--choices "[${1|a,,b,|}]") '("a" "b"))))
+
 (ert-deftest snippy-tests-choice-special-characters ()
   "Yasnippet and Elisp syntax in choices reaches `yas-choose-value' literally."
   (should (equal (snippy-tests--choices "${1|a$b,{x},`y`,c\\\\d,e\\|f,\"q\"|}")
@@ -927,11 +935,6 @@ VS Code keeps it, but Yasnippet reads it as an escape."
 VS Code shows the first option right away."
   (should (string= (snippy-tests--expand "border: ${1:1px} ${2|solid,dashed|};")
                    "border: 1px ;")))
-
-(ert-deftest snippy-tests-limit-choice-whitespace-trimmed ()
-  "Spaces around choices are trimmed, so a choice of only spaces is dropped.
-VS Code keeps the choices as written."
-  (should (equal (snippy-tests--choices "[${1| ,x|}]") '("x"))))
 
 (ert-deftest snippy-tests-limit-unknown-variable-literal ()
   "An unknown variable without a default is inserted as literal text.

@@ -106,7 +106,9 @@ interactively.
    - Escaped =\$VAR= is left as-is.
 5. Choices: =${1|a,b|}= -> =${1:$$(yas-choose-value '("a" "b"))}=.
    - =\,= is hidden as NUL before splitting so it stays in the choice.
-   - Whitespace around each choice is trimmed.
+   - Whitespace around each choice is trimmed, unless the choice is
+     only whitespace (the markdown task list =${1| ,x|}= needs a single space).
+     Empty choices are dropped.
    - Each choice is printed as an Elisp string, then =\ { } $ `= are
      escaped (octal escapes) so Yasnippet doesn't parse them.
 6. Placeholders: keep the first =${N:default}=, turn =${N}= and repeated
@@ -201,8 +203,6 @@ Deliberate differences from VSCode that won't be fixed
   escape, VSCode keeps it (LaTeX =\left\{= becomes =\left{=).
 - A choice field stays empty until it is visited: =yas-choose-value=
   only runs when the field is entered. VSCode shows the first option.
-- Spaces around choices are trimmed, so a choice of only spaces is
-  dropped (=${1| ,x|}= only offers =x=).
 
 * Testing
 Tests are in =snippy-tests.el= (ERT). They use temporary snippet

@@ -619,6 +619,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
            result))
 
     ;; Choices: ${1|a,b|}.  Escaped commas are hidden so they don't split.
+    ;; Spaces around a choice are trimmed, unless the choice is only spaces.
     (setq result
           (snippy--replace-matches
            (rx "${" (group (+ digit)) "|"
@@ -627,9 +628,11 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
            (lambda (_match index text)
              (format "${%s:$$(yas-choose-value '(%s))}"
                      index
-                     (mapconcat #'snippy--choice-to-elisp
-                                (split-string (string-replace "\\," "\0" text)
-                                              "," t "[ \t\n\r]+")
+                     (mapconcat (lambda (choice)
+                                  (let ((trimmed (string-trim choice)))
+                                    (snippy--choice-to-elisp
+                                     (if (string-empty-p trimmed) choice trimmed))))
+                                (split-string (string-replace "\\," "\0" text) "," t)
                                 " ")))
            result))
 

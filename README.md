@@ -194,7 +194,6 @@ global-snippy-minor-mode enables snippy in buffers derived from prog-mode, text-
 - An escaped backslash directly before a variable (`\\$TM_FILENAME`) is not handled like VS Code.
 - A backslash before `{ ( ) " '` is dropped, because Yasnippet treats it as an escape. For example LaTeX `\left\{` expands to `\left{`.
 - A choice field stays empty until you move to it; VS Code shows the first option right away.
-- Spaces around choices are trimmed, so a choice of only a space (e.g. `${1| ,x|}`) is dropped.
 
 <a id="Development"></a>
 # Development
