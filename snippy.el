@@ -505,9 +505,12 @@ If called interactively, it clears the cache to force a fresh disk read."
   (interactive "sEnter snippet prefix: ")
   (unless (featurep 'yasnippet)
     (user-error "Yasnippet is not loaded.  Please install or require it first"))
-  (unless (bound-and-true-p yas-minor-mode)
-    (yas-minor-mode t))
-  (snippy-expand-snippet (snippy--find-snippet-by-prefix prefix)))
+  (let ((snippet (snippy--find-snippet-by-prefix prefix)))
+    (unless snippet
+      (user-error "No snippet with prefix %S for this buffer's language" prefix))
+    (unless (bound-and-true-p yas-minor-mode)
+      (yas-minor-mode t))
+    (snippy-expand-snippet snippet)))
 
 ;;; Yasnippet Eglot Fix
 
