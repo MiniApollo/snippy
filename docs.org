@@ -111,7 +111,9 @@ interactively.
      escaped (octal escapes) so Yasnippet doesn't parse them.
 6. Placeholders: keep the first =${N:default}=, turn =${N}= and repeated
    =${N:...}= into the mirror =$N= (Yasnippet doesn't like duplicates).
-7. Give it to =yas-expand-snippet=.
+7. Escape every unescaped =$(=: literal text in VSCode, Elisp code in
+   Yasnippet. Escape pairs and the generated choice fields are skipped.
+8. Give it to =yas-expand-snippet=.
 
 ** Completion
 - =snippy-capf= returns the precomputed candidates when
@@ -195,12 +197,18 @@ Deliberate differences from VSCode that won't be fixed
 - An unknown variable without a default stays as =$VAR=; VSCode turns it
   into a placeholder holding its name.
 - An escaped backslash before a variable (=\\$VAR=) escapes the variable.
+- A backslash before ={ ( ) " '= is dropped: Yasnippet treats it as an
+  escape, VSCode keeps it (LaTeX =\left\{= becomes =\left{=).
+- A choice field stays empty until it is visited: =yas-choose-value=
+  only runs when the field is entered. VSCode shows the first option.
+- Spaces around choices are trimmed, so a choice of only spaces is
+  dropped (=${1| ,x|}= only offers =x=).
 
 * Testing
 Tests are in =snippy-tests.el= (ERT). They use temporary snippet
 directories and let-bound caches, so they never touch the real install.
 #+begin_src sh
-emacs -batch -L /path/to/yasnippet -L . -l snippy-tests.el -f ert-run-tests-batch-and-exit
+emacs -batch -L /path/to/yasnippet -L . -l test/snippy-tests.el -f ert-run-tests-batch-and-exit
 #+end_src
 - The install/update tests need =git= (skipped otherwise).
 - The LSP fix tests load the built-in Eglot (skipped otherwise).

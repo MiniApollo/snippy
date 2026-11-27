@@ -192,11 +192,14 @@ global-snippy-minor-mode enables snippy in buffers derived from prog-mode, text-
 - Transforms (`${1/regex/format/flags}`, `${TM_FILENAME/regex/format/}`) are not applied. The transform is dropped and the plain field or variable value is used.
 - An unknown variable without a default is left as text (`$FOO`) instead of becoming a placeholder.
 - An escaped backslash directly before a variable (`\\$TM_FILENAME`) is not handled like VS Code.
+- A backslash before `{ ( ) " '` is dropped, because Yasnippet treats it as an escape. For example LaTeX `\left\{` expands to `\left{`.
+- A choice field stays empty until you move to it; VS Code shows the first option right away.
+- Spaces around choices are trimmed, so a choice of only a space (e.g. `${1| ,x|}`) is dropped.
 
 <a id="Development"></a>
 # Development
 Run the tests (ERT) with Yasnippet on the load path:
 ```sh
-emacs -batch -L /path/to/yasnippet -L . -l snippy-tests.el -f ert-run-tests-batch-and-exit
+emacs -batch -L /path/to/yasnippet -L . -l test/snippy-tests.el -f ert-run-tests-batch-and-exit
 ```
 The tests use temporary directories and never touch your installed snippets.

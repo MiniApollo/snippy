@@ -915,6 +915,24 @@ the backslash and the variable name literally."
   (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
                    "\\$TM_FILENAME")))
 
+(ert-deftest snippy-tests-limit-backslash-before-yasnippet-escape ()
+  "A backslash before { ( ) \" ' is dropped.
+VS Code keeps it, but Yasnippet reads it as an escape."
+  (should (string= (snippy-tests--expand "\\left\\{ $1 \\right\\\\\\}")
+                   "\\left{  \\right\\}"))
+  (should (string= (snippy-tests--expand "print(\"\\($1)\");") "print(\"()\");")))
+
+(ert-deftest snippy-tests-limit-choice-empty-until-visited ()
+  "A choice field stays empty until it is visited.
+VS Code shows the first option right away."
+  (should (string= (snippy-tests--expand "border: ${1:1px} ${2|solid,dashed|};")
+                   "border: 1px ;")))
+
+(ert-deftest snippy-tests-limit-choice-whitespace-trimmed ()
+  "Spaces around choices are trimmed, so a choice of only spaces is dropped.
+VS Code keeps the choices as written."
+  (should (equal (snippy-tests--choices "[${1| ,x|}]") '("x"))))
+
 (ert-deftest snippy-tests-limit-unknown-variable-literal ()
   "An unknown variable without a default is inserted as literal text.
 VS Code would turn it into a placeholder holding its name."
