@@ -377,21 +377,14 @@ of `major-mode', so derived modes need their own entry."
     (pcase-dolist (`(,name . ,data) snippy--merged-snippets)
       (let ((pref (alist-get 'prefix data))
             (desc (alist-get 'description data)))
-        (dolist (key (if (stringp pref) (list pref) (append pref nil)))
+        ;; Dedup within one snippet; different snippets may share a prefix.
+        (dolist (key (delete-dups (if (stringp pref) (list pref) (append pref nil))))
           (push (propertize key
                             'snippy-name (format "%s" name)
                             'snippy-desc desc
                             'snippy-snippet data)
                 raw-candidates))))
-    ;; Keep same-prefix candidates from different snippets; drop only
-    ;; true duplicates (same prefix and same snippet).
-    (setq snippy--computed-candidates
-          (cl-remove-duplicates
-           raw-candidates
-           :test (lambda (a b)
-                   (and (equal a b)
-                        (eq (get-text-property 0 'snippy-snippet a)
-                            (get-text-property 0 'snippy-snippet b))))))))
+    (setq snippy--computed-candidates (nreverse raw-candidates))))
 
 (defun snippy-refresh-snippets ()
   "Update the snippets for the current buffer.
