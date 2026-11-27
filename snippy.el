@@ -647,11 +647,15 @@ ARGS are the remaining arguments passed to ORIG-FUN."
                                    "  Snippet")))
         :company-kind (lambda (_) 'snippet)
         :company-doc-buffer #'snippy--doc-buffer
-        :exit-function (lambda (cand _status)
-                         (let ((beg (- (point) (length cand)))
-                               (end (point)))
-                           (delete-region beg end)
-                           (snippy-expand cand)))
+        :exit-function (lambda (cand status)
+                         (when (memq status '(finished sole))
+                           (let ((snippet (or (get-text-property 0 'snippy-snippet cand)
+                                              (cdr (snippy--find-snippet-by-prefix cand)))))
+                             (when snippet
+                               (delete-region (- (point) (length cand)) (point))
+                               (unless (bound-and-true-p yas-minor-mode)
+                                 (yas-minor-mode t))
+                               (snippy-expand-snippet snippet)))))
         :exclusive 'no)
   "Completion extra properties for Snippy.")
 
