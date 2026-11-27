@@ -36,8 +36,11 @@
 ;; emacs -batch -L /path/to/yasnippet -L . -l test/snippy-tests.el -f ert-run-tests-batch-and-exit
 ;;
 ;; The tests never touch your real snippet directory or global state:
-;; snippet files are written to temporary directories, and the cache and
+;; snippet files are written to temporary directories, and the caches and
 ;; package data are let-bound per test.
+;;
+;; The install/update tests need `git' and are skipped without it.  The
+;; LSP fix tests load the built-in Eglot and are skipped if it is missing.
 
 ;;; Code:
 
@@ -45,6 +48,8 @@
 (require 'ert-x)
 (require 'cl-lib)
 (require 'snippy)
+
+(declare-function eglot--snippet-expansion-fn "eglot")
 
 ;;; Fixtures & Helpers
 
@@ -72,6 +77,7 @@ tests never see each other's state."
      (let ((snippy-install-dir root)
            (snippy-source '("unused" . "snips"))
            (snippy--file-cache (make-hash-table :test 'equal))
+           (snippy--language-cache (make-hash-table :test 'equal))
            (snippy--package-json-content nil))
        (make-directory (expand-file-name "snips" root) t)
        (dolist (file ,files)
@@ -95,6 +101,31 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
     (snippy-expand-snippet (list (cons 'body body)))
     (buffer-substring-no-properties (point-min) (point-max))))
 
+(defun snippy-tests--choices (body)
+  "Expand BODY and return the list of choices passed to `yas-choose-value'.
+The prompt is replaced by a stub that picks the first choice."
+  (let (seen)
+    (cl-letf (((symbol-function 'yas-choose-value)
+               (lambda (choices) (setq seen choices) (car choices))))
+      (snippy-tests--expand body))
+    seen))
+
+(defmacro snippy-tests--with-caches (&rest body)
+  "Run BODY with fresh, empty snippet caches."
+  `(let ((snippy--file-cache (make-hash-table :test 'equal))
+         (snippy--language-cache (make-hash-table :test 'equal))
+         (snippy--package-json-content nil))
+     ,@body))
+
+(defun snippy-tests--git (dir &rest args)
+  "Run git with ARGS in DIR, signalling an error on failure."
+  (let ((default-directory (file-name-as-directory dir)))
+    (with-temp-buffer
+      (unless (zerop (apply #'call-process "git" nil t nil
+                            "-c" "user.name=Test" "-c" "user.email=test@example.com"
+                            args))
+        (error "git %S failed: %s" args (buffer-string))))))
+
 (defun snippy-tests--candidate (snippets prefix &optional n)
   "Return the Nth (default 0) candidate equal to PREFIX computed from SNIPPETS."
   (with-temp-buffer
@@ -117,6 +148,60 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
         (user-emacs-directory "/tmp/emacs.d/")
         (snippy-source '("http://github.com" . "my-snippets")))
     (should (string= (snippy--get-snippet-dir) "/tmp/emacs.d/my-snippets"))))
+
+(ert-deftest snippy-tests-clear-caches ()
+  "`snippy--clear-caches' empties both caches and forgets package.json."
+  (snippy-tests--with-caches
+    (puthash "file" '(data) snippy--file-cache)
+    (puthash '("lang") '(merged . candidates) snippy--language-cache)
+    (setq snippy--package-json-content '((engines)))
+    (snippy--clear-caches)
+    (should (zerop (hash-table-count snippy--file-cache)))
+    (should (zerop (hash-table-count snippy--language-cache)))
+    (should-not snippy--package-json-content)))
+
+(ert-deftest snippy-tests-install-clone-and-pull ()
+  "Installing clones the repo; running again pulls and clears the caches."
+  (skip-unless (executable-find "git"))
+  (ert-with-temp-directory root
+    (let ((upstream (expand-file-name "upstream" root))
+          (inhibit-message t))
+      (make-directory upstream)
+      (snippy-tests--git upstream "init" "-q")
+      (with-temp-file (expand-file-name "package.json" upstream) (insert "{}"))
+      (snippy-tests--git upstream "add" ".")
+      (snippy-tests--git upstream "commit" "-q" "-m" "init")
+      (snippy-tests--with-caches
+        (let ((snippy-install-dir (expand-file-name "install" root))
+              (snippy-source (cons upstream "snips")))
+          ;; Clone (synchronous)
+          (puthash "stale" '(x) snippy--file-cache)
+          (snippy-install-or-update-snippets)
+          (should (file-exists-p (expand-file-name "snips/package.json"
+                                                   snippy-install-dir)))
+          (should (zerop (hash-table-count snippy--file-cache)))
+          ;; Pull (asynchronous): caches are cleared when git finishes
+          (puthash "stale" '(x) snippy--file-cache)
+          (snippy-install-or-update-snippets)
+          (with-timeout (10 (ert-fail "git pull did not finish"))
+            (while (> (hash-table-count snippy--file-cache) 0)
+              (accept-process-output nil 0.05)))
+          (should-not (get-buffer " *snippy-git-pull*")))))))
+
+(ert-deftest snippy-tests-install-clone-failure ()
+  "A failed clone reports the error and leaves the caches alone."
+  (skip-unless (executable-find "git"))
+  (ert-with-temp-directory root
+    (snippy-tests--with-caches
+      (let ((snippy-install-dir root)
+            (snippy-source (cons (expand-file-name "does-not-exist" root) "snips"))
+            (messages nil))
+        (puthash "kept" '(x) snippy--file-cache)
+        (cl-letf (((symbol-function 'message)
+                   (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+          (snippy-install-or-update-snippets))
+        (should (cl-some (lambda (m) (string-prefix-p "Git clone failed" m)) messages))
+        (should (gethash "kept" snippy--file-cache))))))
 
 ;;; 2. package.json & Engine Version
 
@@ -250,7 +335,7 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
         (should (= (length snippy--computed-candidates) 3))))))
 
 (ert-deftest snippy-tests-refresh-uses-cache ()
-  "A parsed file is read from the cache on the next refresh."
+  "Parsed files and merged languages are reused until the caches are cleared."
   (snippy-tests--with-snippet-dir snippy-tests--repo-files
     (snippy--get-package-data)
     (let ((snippy-emacs-to-vscode-lang-alist '((text-mode "markdown")))
@@ -258,13 +343,52 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
           (inhibit-message t))
       (snippy-tests--in-mode 'text-mode
         (snippy-refresh-snippets)
-        ;; Changing the file on disk has no effect until the cache is cleared
+        ;; Changing the file on disk has no effect while it is cached
         (with-temp-file (expand-file-name "snips/snippets/md.json" root)
           (insert "{}"))
         (snippy-refresh-snippets)
         (should (= (length snippy--merged-snippets) 2))
+        ;; The language cache alone still serves the old merge
         (clrhash snippy--file-cache)
         (snippy-refresh-snippets)
+        (should (= (length snippy--merged-snippets) 2))
+        ;; Clearing every cache forces a fresh disk read
+        (snippy--clear-caches)
+        (snippy-refresh-snippets)
+        (should (= (length snippy--merged-snippets) 0))
+        (should-not snippy--computed-candidates)))))
+
+(ert-deftest snippy-tests-refresh-shares-language-cache ()
+  "Buffers with the same languages share one merged list and candidate list."
+  (snippy-tests--with-snippet-dir snippy-tests--repo-files
+    (snippy--get-package-data)
+    (let ((snippy-emacs-to-vscode-lang-alist '((text-mode "markdown")
+                                               (org-mode "markdown")))
+          (snippy-global-languages nil)
+          (inhibit-message t)
+          first-merged first-candidates)
+      (snippy-tests--in-mode 'text-mode
+        (snippy-refresh-snippets)
+        (setq first-merged snippy--merged-snippets
+              first-candidates snippy--computed-candidates))
+      (snippy-tests--in-mode 'org-mode
+        (snippy-refresh-snippets)
+        (should (eq snippy--merged-snippets first-merged))
+        (should (eq snippy--computed-candidates first-candidates)))
+      (should (= (hash-table-count snippy--language-cache) 1)))))
+
+(ert-deftest snippy-tests-refresh-interactive-clears-caches ()
+  "Calling `snippy-refresh-snippets' interactively rereads files from disk."
+  (snippy-tests--with-snippet-dir snippy-tests--repo-files
+    (snippy--get-package-data)
+    (let ((snippy-emacs-to-vscode-lang-alist '((text-mode "markdown")))
+          (snippy-global-languages nil)
+          (inhibit-message t))
+      (snippy-tests--in-mode 'text-mode
+        (snippy-refresh-snippets)
+        (with-temp-file (expand-file-name "snips/snippets/md.json" root)
+          (insert "{}"))
+        (call-interactively #'snippy-refresh-snippets)
         (should (= (length snippy--merged-snippets) 0))))))
 
 ;;; 6. Finding Snippets
@@ -276,11 +400,31 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
     (should (equal (car (snippy--find-snippet-by-prefix "arrow")) "Arrow Function"))
     (should-not (snippy--find-snippet-by-prefix "invalid"))))
 
+(ert-deftest snippy-tests-expand-by-prefix ()
+  "`snippy-expand' expands the snippet with the given prefix."
+  (with-temp-buffer
+    (setq-local snippy-minor-mode t)
+    (setq snippy--merged-snippets snippy-tests--mock-js-snippets)
+    (snippy-expand "clg")
+    (should (string= (buffer-string) "console.log();"))
+    (should yas-minor-mode)))
+
 (ert-deftest snippy-tests-expand-unknown-prefix ()
   "`snippy-expand' signals a `user-error' for an unknown prefix."
   (with-temp-buffer
+    (setq-local snippy-minor-mode t)
     (setq snippy--merged-snippets snippy-tests--mock-js-snippets)
-    (should-error (snippy-expand "nope") :type 'user-error)))
+    (should (string-match-p "No snippet"
+                            (cadr (should-error (snippy-expand "nope")
+                                                :type 'user-error))))))
+
+(ert-deftest snippy-tests-expand-requires-minor-mode ()
+  "`snippy-expand' refuses to run when `snippy-minor-mode' is off."
+  (with-temp-buffer
+    (setq snippy--merged-snippets snippy-tests--mock-js-snippets)
+    (should (string-match-p "not enabled"
+                            (cadr (should-error (snippy-expand "clg")
+                                                :type 'user-error))))))
 
 ;;; 7. Transformation: Basics
 
@@ -289,10 +433,47 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
   (should (string= (snippy-transform-snippet-body "${1|one,two,three|}")
                    "${1:$$(yas-choose-value '(\"one\" \"two\" \"three\"))}")))
 
+(ert-deftest snippy-tests-transform-choice-escapes ()
+  "Escaped commas stay in a choice; whitespace around choices is trimmed."
+  (should (string= (snippy-transform-snippet-body "${1|a\\,b,c|}")
+                   "${1:$$(yas-choose-value '(\"a,b\" \"c\"))}"))
+  (should (string= (snippy-transform-snippet-body "${1|x, y ,z|}")
+                   "${1:$$(yas-choose-value '(\"x\" \"y\" \"z\"))}"))
+  (should (equal (snippy-tests--choices "${1|a\\,b,c|}") '("a,b" "c"))))
+
+(ert-deftest snippy-tests-choice-special-characters ()
+  "Yasnippet and Elisp syntax in choices reaches `yas-choose-value' literally."
+  (should (equal (snippy-tests--choices "${1|a$b,{x},`y`,c\\\\d,e\\|f,\"q\"|}")
+                 '("a$b" "{x}" "`y`" "c\\d" "e|f" "\"q\""))))
+
+(ert-deftest snippy-tests-transform-drops-transforms ()
+  "Placeholder and variable transforms are dropped, keeping the field or value."
+  (should (string= (snippy-transform-snippet-body "${1:foo} ${1/(.*)/${1:/upcase}/g}")
+                   "${1:foo} $1"))
+  (should (string= (snippy-transform-snippet-body "${1/a\\/b/c/}") "$1"))
+  (with-temp-buffer
+    (setq buffer-file-name "/tmp/main.js")
+    (unwind-protect
+        (should (string= (snippy-transform-snippet-body "${TM_FILENAME/(.*)\\..+$/$1/}")
+                         "main.js"))
+      (setq buffer-file-name nil))))
+
+(ert-deftest snippy-tests-replace-matches ()
+  "`snippy--replace-matches' passes every group and inserts literally."
+  (should (string= (snippy--replace-matches
+                    "\\(a\\)\\|\\(b\\)"
+                    (lambda (m a b) (format "[%s|%s|%s]" m a b))
+                    "xaby")
+                   "x[a|a|nil][b|nil|b]y"))
+  ;; Backslashes in the replacement are not treated as group references
+  (should (string= (snippy--replace-matches "a" (lambda (_) "\\1") "xa") "x\\1")))
+
 (ert-deftest snippy-tests-transform-placeholder-dedup ()
   "Repeated placeholders become mirrors of the first one."
   (should (string= (snippy-transform-snippet-body "${1:foo} bar $1")
                    "${1:foo} bar $1"))
+  ;; Bare ${N} becomes $N
+  (should (string= (snippy-transform-snippet-body "${1} ${2}") "$1 $2"))
   (should (string= (snippy-transform-snippet-body "${1:foo} -> ${1:bar} -> $1")
                    "${1:foo} -> $1 -> $1")))
 
@@ -309,7 +490,7 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
 
 (ert-deftest snippy-tests-transform-escapes-backticks ()
   "Backticks are escaped so Yasnippet does not evaluate them."
-  (should (string= (snippy-transform-snippet-body "`${1}` $0") "\\`${1}\\` $0"))
+  (should (string= (snippy-transform-snippet-body "`${1}` $0") "\\`$1\\` $0"))
   (should (string= (snippy-transform-snippet-body "console.log(`${1:value}`);")
                    "console.log(\\`${1:value}\\`);")))
 
@@ -402,6 +583,37 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
            (snippy--get-variable-value "UUID")))
   (should-not (snippy--get-variable-value "NOT_A_VARIABLE")))
 
+(ert-deftest snippy-tests-variable-value-comments ()
+  "Comment variables follow the buffer's comment syntax."
+  (let ((inhibit-message t))
+    (with-temp-buffer
+      (c-mode)
+      (should (string= (snippy--get-variable-value "LINE_COMMENT") "//"))
+      (should (string= (snippy--get-variable-value "BLOCK_COMMENT_START") "/*"))
+      (should (string= (snippy--get-variable-value "BLOCK_COMMENT_END") "*/")))
+    (with-temp-buffer
+      (emacs-lisp-mode)
+      (should (string= (snippy--get-variable-value "LINE_COMMENT") ";"))
+      (should (string= (snippy--get-variable-value "BLOCK_COMMENT_END") "")))
+    (with-temp-buffer
+      ;; CSS has block comments only
+      (css-mode)
+      (should-not (snippy--get-variable-value "LINE_COMMENT"))
+      (should (string= (snippy--get-variable-value "BLOCK_COMMENT_START") "/*"))
+      (should (string= (snippy-transform-snippet-body "${LINE_COMMENT:/* x */}")
+                       "/* x */")))))
+
+(ert-deftest snippy-tests-comment-syntax-p ()
+  "`snippy--comment-syntax-p' uses the current buffer's syntax table."
+  (with-temp-buffer
+    (c-mode)
+    (should (snippy--comment-syntax-p "//"))
+    (should (snippy--comment-syntax-p "/*")))
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (should-not (snippy--comment-syntax-p "//"))
+    (should-not (snippy--comment-syntax-p "/*"))))
+
 ;;; 11. Completion Candidates
 
 (ert-deftest snippy-tests-capf-candidates ()
@@ -452,6 +664,29 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
     (when (get-buffer "*snippy-doc*")
       (kill-buffer "*snippy-doc*"))))
 
+(ert-deftest snippy-tests-capf-bounds ()
+  "`snippy-capf' completes the prefix before point, special characters included."
+  (with-temp-buffer
+    (setq-local snippy-minor-mode t)
+    (setq snippy--computed-candidates (list "!cdr" "clg"))
+    (insert "(foo !cd")
+    (let ((result (snippy-capf)))
+      (should (= (nth 0 result) 6))
+      (should (= (nth 1 result) (point)))
+      (should (eq (nth 2 result) snippy--computed-candidates))
+      (should (eq (plist-get (nthcdr 3 result) :exclusive) 'no)))))
+
+(ert-deftest snippy-tests-capf-inactive ()
+  "`snippy-capf' returns nil without the minor mode or candidates."
+  (with-temp-buffer
+    (setq snippy--computed-candidates (list "clg"))
+    (should-not (snippy-capf)))
+  (with-temp-buffer
+    (setq-local snippy-minor-mode t)
+    (should-not (snippy-capf))
+    ;; Interactive use reports that nothing matched
+    (should-error (snippy-capf t) :type 'user-error)))
+
 ;;; 12. Completion Exit
 
 (defconst snippy-tests--same-prefix-snippets
@@ -493,25 +728,47 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
 
 ;;; 13. LSP Snippet Fix
 
-(ert-deftest snippy-tests-lsp-fix-transforms-strings ()
-  "With the fix on, VS Code strings passed to Yasnippet are transformed."
+(ert-deftest snippy-tests-lsp-wrap-expansion-fn ()
+  "The wrapper transforms string snippets and passes everything else through."
+  (let* ((calls nil)
+         (wrapped (snippy--wrap-eglot-expansion-fn
+                   (lambda (&rest args) (push args calls)))))
+    (funcall wrapped "`${1:x}` ${1:y}" 10 20)
+    (should (equal (car calls) '("\\`${1:x}\\` $1" 10 20)))
+    (funcall wrapped 'not-a-string)
+    (should (equal (car calls) '(not-a-string))))
+  ;; No expansion function (Yasnippet missing): stays nil
+  (should-not (snippy--wrap-eglot-expansion-fn nil)))
+
+(ert-deftest snippy-tests-lsp-fix-mode ()
+  "The mode advises Eglot's expansion function and removes the advice again."
+  (skip-unless (require 'eglot nil t))
   (unwind-protect
       (progn
         (snippy-fix-lsp-snippet-mode 1)
+        (should (advice-member-p #'snippy--wrap-eglot-expansion-fn
+                                 'eglot--snippet-expansion-fn))
         (with-temp-buffer
-          (yas-minor-mode 1)
-          (yas-expand-snippet "`${1:x}` $0")
+          (funcall (eglot--snippet-expansion-fn) "`${1:x}` ${1:y}$0")
           (should (string= (buffer-substring-no-properties (point-min) (point-max))
-                           "`x` "))))
+                           "`x` x")))
+        (snippy-fix-lsp-snippet-mode -1)
+        (should-not (advice-member-p #'snippy--wrap-eglot-expansion-fn
+                                     'eglot--snippet-expansion-fn)))
     (snippy-fix-lsp-snippet-mode -1)))
 
-(ert-deftest snippy-tests-lsp-fix-no-double-transform ()
-  "Snippy's own snippets are not transformed a second time by the fix."
+(ert-deftest snippy-tests-lsp-fix-leaves-yasnippet-alone ()
+  "Snippy's own and plain Yasnippet expansions are not transformed by the fix."
+  (skip-unless (require 'eglot nil t))
   (unwind-protect
       (progn
         (snippy-fix-lsp-snippet-mode 1)
         (should (string= (snippy-tests--expand "`${1:x}` $0") "`x` "))
-        (should-not snippy--expanding))
+        ;; Plain Yasnippet still evaluates backticks
+        (with-temp-buffer
+          (yas-minor-mode 1)
+          (yas-expand-snippet "`(+ 1 2)`")
+          (should (string= (buffer-string) "3"))))
     (snippy-fix-lsp-snippet-mode -1)))
 
 ;;; 14. Minor Mode Lifecycle
@@ -541,6 +798,36 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
       (snippy-tests--in-mode 'js-mode
         (snippy-minor-mode 1)
         (should-not snippy-minor-mode)))))
+
+(ert-deftest snippy-tests-turn-on ()
+  "The global mode enables snippy in content buffers and mapped modes only."
+  ;; Load the modes so `derived-mode-p' knows their parents.
+  (require 'conf-mode)
+  (require 'dired)
+  (let ((snippy-emacs-to-vscode-lang-alist '((special-mode "special")))
+        (enabled nil))
+    (cl-letf (((symbol-function 'snippy-minor-mode)
+               (lambda (&rest _) (setq enabled t))))
+      (dolist (case '((emacs-lisp-mode . t)    ; prog-mode
+                      (text-mode . t)
+                      (conf-unix-mode . t)
+                      (special-mode . t)       ; listed in the alist
+                      (fundamental-mode . nil)
+                      (dired-mode . nil)))
+        (setq enabled nil)
+        (snippy-tests--in-mode (car case)
+          (snippy--turn-on))
+        (should (eq enabled (cdr case)))))))
+
+(ert-deftest snippy-tests-turn-on-skips-enabled-buffers ()
+  "Buffers that already have snippy enabled are not re-initialized."
+  (let ((enabled nil))
+    (cl-letf (((symbol-function 'snippy-minor-mode)
+               (lambda (&rest _) (setq enabled t))))
+      (snippy-tests--in-mode 'text-mode
+        (setq-local snippy-minor-mode t)
+        (snippy--turn-on))
+      (should-not enabled))))
 
 ;;; 15. Escapes
 ;; VS Code escapes $, } and \ with a backslash, and variable values are
@@ -604,28 +891,21 @@ Only the variable is set, so no mode hooks or tree-sitter grammars run."
   "Repeated placeholders all show the first default, as in VS Code."
   (should (string= (snippy-tests--expand "${1:foo} ${1:bar}") "foo foo")))
 
-;;; 16. Known Limitations
-;; Remaining differences from VS Code that are deliberately not fixed.
-;; They are expected to fail; if one starts passing, the limitation was
-;; fixed and the test can move to the sections above.
+;;; 16. Limitations
+;; Deliberate differences from VS Code.  These tests pin the current
+;; behavior so it doesn't change by accident.
 
-(ert-deftest snippy-tests-known-escaped-backslash-before-variable ()
-  "An escaped backslash before a variable should not escape the variable.
-VS Code inserts a literal backslash followed by the value."
-  :expected-result :failed
+(ert-deftest snippy-tests-limit-escaped-backslash-before-variable ()
+  "An escaped backslash before a variable also escapes the variable.
+VS Code would insert a backslash followed by the value; snippy inserts
+the backslash and the variable name literally."
   (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
-                   "\\main.js")))
+                   "\\$TM_FILENAME")))
 
-(ert-deftest snippy-tests-known-unknown-variable-placeholder ()
-  "An unknown variable should become a placeholder holding its name."
-  :expected-result :failed
-  (should (string= (snippy-tests--expand "$FOO") "FOO")))
-
-(ert-deftest snippy-tests-known-escaped-comma-in-choice ()
-  "An escaped comma should stay inside a choice instead of splitting it."
-  :expected-result :failed
-  (should (string= (snippy-transform-snippet-body "${1|a\\,b,c|}")
-                   "${1:$$(yas-choose-value '(\"a,b\" \"c\"))}")))
+(ert-deftest snippy-tests-limit-unknown-variable-literal ()
+  "An unknown variable without a default is inserted as literal text.
+VS Code would turn it into a placeholder holding its name."
+  (should (string= (snippy-tests--expand "$FOO") "$FOO")))
 
 (provide 'snippy-tests)
 ;;; snippy-tests.el ends here

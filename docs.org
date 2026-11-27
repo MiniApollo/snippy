@@ -7,8 +7,15 @@
 - [[#links][Links]]
   - [[#vscode][Vscode]]
 - [[#program-structure][Program Structure]]
+  - [[#loading][Loading]]
+  - [[#caching][Caching]]
+  - [[#expansion][Expansion]]
+  - [[#completion][Completion]]
+  - [[#lsp-snippet-fix][LSP snippet fix]]
 - [[#favorite-snippets][Favorite snippets]]
 - [[#hacks][Hacks]]
+- [[#known-limitations][Known limitations]]
+- [[#testing][Testing]]
 - [[#variables--functions][Variables & Functions]]
 
 * Links
@@ -27,6 +34,10 @@ https://github.com/microsoft/vscode/tree/6b921dda5c679c6ca1928a4505567c533ede72f
 - https://code.visualstudio.com/docs/editing/userdefinedsnippets#_placeholders
 
 * Program Structure
+** Loading
+- Install or update the snippet repo with git
+  - Clone is synchronous; pull runs asynchronously (=start-process=).
+  - When git finishes (success or failure) all caches are cleared.
 - Read from package.json location
 - Get version and check it
 #+begin_src javascript
@@ -56,19 +67,69 @@ https://github.com/microsoft/vscode/tree/6b921dda5c679c6ca1928a4505567c533ede72f
             },
 #+end_src
 
-- Convert Emacs major mode to VSCode language identifier.
-- Search by languages. Get all Paths for languages.
-- Read all language snippets files.
-- Merge them together for search
-- When prefix given search for snippet
-- If found expand it
+- Convert Emacs major mode to VSCode language identifiers
+  (=snippy-emacs-to-vscode-lang-alist=, exact =major-mode= match, so
+  derived modes need their own entry) and append =snippy-global-languages=.
+- Search by languages. Get all paths for languages (deduplicated, a file
+  listed under several languages is read once).
+- Read all language snippet files. Broken or missing files are skipped
+  with a message instead of an error.
+- Merge them together for search.
+- Precompute propertized completion candidates (one per prefix; different
+  snippets may share a prefix, duplicates inside one snippet are dropped).
+- When prefix given search for snippet.
+- If found expand it.
 
-Expansion:
-- Make into one line divided with \n
-- Remove duplicate placeholders (Yasnippet don't likes duplicates).
-- Convert choices to Yasnippet choices
-- Search for Variables (e.g Date, Time,)
-- Give it to yas-expand-snippet
+** Caching
+Two global caches, both cleared by =snippy--clear-caches=:
+- =snippy--file-cache=: file path -> parsed JSON alist.
+- =snippy--language-cache=: buffer language list -> (MERGED . CANDIDATES).
+  Buffers with the same languages share the same lists (=eq=).
+
+=snippy--clear-caches= also forgets =snippy--package-json-content=.
+It runs after install/update and when =snippy-refresh-snippets= is called
+interactively.
+
+** Expansion
+=snippy-transform-snippet-body= converts the body in this order
+(the order matters, each step relies on the previous one):
+1. Join an array body into one string divided with \n
+   (=snippy-expand-snippet=).
+2. Escape backticks: literal in VSCode, Elisp evaluation in Yasnippet.
+3. Drop transforms: =${1/re/fmt/flags}= -> =${1}=,
+   =${VAR/re/fmt/}= -> =${VAR}=.
+4. Variables: =$VAR=, =${VAR}=, =${VAR:default}=.
+   - Known, non-empty value: inserted with =\ $ ` }= escaped (plain text).
+   - Empty or unknown: the default is used (defaults are snippet syntax
+     and may contain fields, e.g. =${TM_SELECTED_TEXT:${1:text}}=).
+   - Unknown without default: left as-is.
+   - Escaped =\$VAR= is left as-is.
+5. Choices: =${1|a,b|}= -> =${1:$$(yas-choose-value '("a" "b"))}=.
+   - =\,= is hidden as NUL before splitting so it stays in the choice.
+   - Whitespace around each choice is trimmed.
+   - Each choice is printed as an Elisp string, then =\ { } $ `= are
+     escaped (octal escapes) so Yasnippet doesn't parse them.
+6. Placeholders: keep the first =${N:default}=, turn =${N}= and repeated
+   =${N:...}= into the mirror =$N= (Yasnippet doesn't like duplicates).
+7. Give it to =yas-expand-snippet=.
+
+** Completion
+- =snippy-capf= returns the precomputed candidates when
+  =snippy-minor-mode= is on.
+- The prefix boundary includes special characters (=!@#$%_&*^-=), so
+  snippy should be the first capf when merging backends.
+- The candidate carries its snippet as a text property, so the exit
+  function expands the chosen snippet even if several share a prefix.
+  Without properties it falls back to a prefix lookup.
+- Only =finished= and =sole= exit statuses expand.
+- Called interactively, it completes with snippy's candidates only.
+
+** LSP snippet fix
+=snippy-fix-lsp-snippet-mode= adds =:filter-return= advice to
+=eglot--snippet-expansion-fn=. The returned function is wrapped so string
+snippets go through =snippy-transform-snippet-body= first.
+Only Eglot's expansions are touched: snippy's own and plain Yasnippet
+expansions are not transformed twice.
 
 * Favorite snippets
 Most generic: c
@@ -120,6 +181,32 @@ for (let ${1:index} = 0; ${1:index} < ${2:array}.length; ${1:index}++) {
 }
 #+end_src
 
+Choices with special characters:
+VSCode choices are plain text, but inside =$$(...)= Yasnippet still
+parses =$=, ={=, =}= and backticks, and the Elisp reader handles =\=.
+So after =prin1-to-string= these are replaced with octal escapes
+(e.g. =$= -> =\\044=), which the Elisp reader turns back into the
+original character.
+
+* Known limitations
+Deliberate differences from VSCode that won't be fixed
+(pinned by the tests in the "Limitations" section):
+- Transforms (=${1/re/fmt/flags}=) are dropped, not applied.
+- An unknown variable without a default stays as =$VAR=; VSCode turns it
+  into a placeholder holding its name.
+- An escaped backslash before a variable (=\\$VAR=) escapes the variable.
+
+* Testing
+Tests are in =snippy-tests.el= (ERT). They use temporary snippet
+directories and let-bound caches, so they never touch the real install.
+#+begin_src sh
+emacs -batch -L /path/to/yasnippet -L . -l snippy-tests.el -f ert-run-tests-batch-and-exit
+#+end_src
+- The install/update tests need =git= (skipped otherwise).
+- The LSP fix tests load the built-in Eglot (skipped otherwise).
+- Known limitations are tested as they currently behave, so changing
+  one means updating its test.
+
 * Variables & Functions
 User Variables:
 - snippy-install-dir
@@ -130,6 +217,8 @@ User Variables:
 Internal Variables:
 - snippy--min-vscode-version
 - snippy--package-json-content
+- snippy--file-cache
+- snippy--language-cache
 - snippy--buffer-language
 - snippy--merged-snippets
 - snippy--computed-candidates
@@ -150,6 +239,7 @@ Public functions:
 
 Internal functions:
 - snippy--get-snippet-dir
+- snippy--clear-caches
 - snippy--get-package-data
 - snippy--clean-version
 - snippy--check-engine-version
@@ -160,7 +250,10 @@ Internal functions:
 - snippy--get-current-language-path
 - snippy--compute-candidates
 - snippy--find-snippet-by-prefix
+- snippy--comment-syntax-p
 - snippy--get-variable-value
-- snippy--fix-lsp-yasnippet
+- snippy--replace-matches
+- snippy--choice-to-elisp
+- snippy--wrap-eglot-expansion-fn
 - snippy--doc-buffer
 - snippy--turn-on
