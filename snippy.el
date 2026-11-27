@@ -146,7 +146,7 @@ Used for getting the snippet paths to read and the VScode engine version."
              "Could not determine VSCode version from package.json."))
      ((version< current-engine-version snippy--min-vscode-version)
       (lwarn 'snippy :warning
-             "VSCode version %s is below requirement %s. Some features may not work."
+             "Snippets target VSCode %s, which is older than the supported %s. Some snippets may not work"
              current-engine-version snippy--min-vscode-version)))))
 
 ;;; Language Remap
