@@ -361,9 +361,10 @@ Used for getting the snippet paths to read and the VScode engine version."
 
 (defun snippy--get-current-language-path ()
   "Return a combined list of snippet paths for all languages."
-  (cl-loop with all-dirs = (snippy--get-all-snippets-paths)
-           for lang in (ensure-list snippy--buffer-language)
-           append (snippy--get-all-paths-for-language all-dirs lang)))
+  (delete-dups
+   (cl-loop with all-dirs = (snippy--get-all-snippets-paths)
+            for lang in (ensure-list snippy--buffer-language)
+            append (snippy--get-all-paths-for-language all-dirs lang))))
 
 (defun snippy--compute-candidates ()
   "Pre-compute and propertize all capf candidates for speed."
@@ -377,7 +378,15 @@ Used for getting the snippet paths to read and the VScode engine version."
                             'snippy-desc desc
                             'snippy-snippet data)
                 raw-candidates))))
-    (setq snippy--computed-candidates (delete-dups raw-candidates))))
+    ;; Keep same-prefix candidates from different snippets; drop only
+    ;; true duplicates (same prefix and same snippet).
+    (setq snippy--computed-candidates
+          (cl-remove-duplicates
+           raw-candidates
+           :test (lambda (a b)
+                   (and (equal a b)
+                        (eq (get-text-property 0 'snippy-snippet a)
+                            (get-text-property 0 'snippy-snippet b))))))))
 
 (defun snippy-refresh-snippets ()
   "Update the snippets for the current buffer.
