@@ -644,7 +644,9 @@ ARGS are the remaining arguments passed to ORIG-FUN."
           (when (and desc (not (string-empty-p desc)))
             (insert "\n" (make-string 20 ?-) "\n" desc))
           (unless (eq major-mode mode)
-            (ignore-errors (delay-mode-hooks (funcall mode))))
+            (condition-case nil
+                (delay-mode-hooks (funcall mode))
+              (error (fundamental-mode))))
           (ignore-errors (font-lock-ensure))
           (setq-local cursor-type nil)
           (read-only-mode 1)
