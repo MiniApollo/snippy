@@ -649,7 +649,7 @@ ARGS are the remaining arguments passed to ORIG-FUN."
           (when (and desc (not (string-empty-p desc)))
             (insert "\n" (make-string 20 ?-) "\n" desc))
           (unless (eq major-mode mode)
-            (delay-mode-hooks (funcall mode)))
+            (ignore-errors (delay-mode-hooks (funcall mode))))
           (ignore-errors (font-lock-ensure))
           (setq-local cursor-type nil)
           (read-only-mode 1)
@@ -690,18 +690,20 @@ ARGS are the remaining arguments passed to ORIG-FUN."
         (error
          (setq snippy-minor-mode nil
                snippy--buffer-language nil
-               snippy--merged-snippets nil)
+               snippy--merged-snippets nil
+               snippy--computed-candidates nil)
          (message "Snippy: Failed to initialize: %s" (error-message-string err))))
     (setq snippy--buffer-language nil
-          snippy--merged-snippets nil)
+          snippy--merged-snippets nil
+          snippy--computed-candidates nil)
     (when (called-interactively-p 'any)
       (message "Snippy minor mode disabled"))))
 
 ;;;###autoload
 (defun snippy-capf (&optional interactive)
   "Complete with snippy at point.
-If called interactively restrict completion to `snippy-capf'.
-Optional argument INTERACTIVE specifies whether the call is interactive."
+When INTERACTIVE is non-nil, as when called interactively, restrict
+completion to snippy's candidates."
   (interactive (list t))
   (if interactive
       (let ((completion-at-point-functions (list #'snippy-capf)))
