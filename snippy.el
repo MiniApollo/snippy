@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Mark Surmann
 
 ;; Author: Mark Surmann <surmannmark@gmail.com>
-;; Assisted-by: Gemini:3.5 Flash
+;; Assisted-by: Claude:Opus 5.5
 ;; Created: 28 Jan 2026
 
 ;; Keywords: convenience, emulations
@@ -184,7 +184,7 @@ Used for getting the snippet paths to read and the VScode engine version."
     (csharp-mode "csharp" "cs" "csharpdoc")
     (csharp-ts-mode "csharp" "cs" "csharpdoc")
 
-    (editorconfig-mode "editorconfig")
+    (editorconfig-conf-mode "editorconfig")
     (ejs-mode "ejs")
     (eruby-mode "eruby")
     (erlang-mode "erlang")
@@ -531,6 +531,7 @@ If called interactively, it clears the cache to force a fresh disk read."
     ;; 1. Handle Variables ($VAR, ${VAR}, or ${VAR:default})
     ;;    An escaped \$VAR is left as-is.
     (setq result (replace-regexp-in-string
+                  ;; More structured regex with rx macro.
                   (rx (? (group "\\"))
                       (or (seq "$" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_"))))
                           (seq "${" (group (any "a-zA-Z_") (* (any "a-zA-Z0-9_")))
