@@ -740,11 +740,9 @@ completion to snippy's candidates."
                  ,@snippy--capf-properties)))))
 
 (defun snippy--turn-on ()
-  "Enable `snippy-minor-mode' in programming or text buffers."
+  "Enable `snippy-minor-mode' in programming, text or config buffers."
   (when (and (not (minibufferp))
-             ;; Only enable in "real" content buffers (Prog or Text)
-             (derived-mode-p 'prog-mode 'text-mode)
-             ;; Prevent infinite loops or redundant checks
+             (derived-mode-p 'prog-mode 'text-mode 'conf-mode)
              (not snippy-minor-mode))
     (snippy-minor-mode t)))
 
