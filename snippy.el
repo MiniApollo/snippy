@@ -100,26 +100,47 @@ languages reuse one merged snippet list and one candidate list.")
   (expand-file-name (cdr snippy-source)
                     (or snippy-install-dir user-emacs-directory)))
 
+(defun snippy--clear-caches ()
+  "Forget all parsed snippet data so the next refresh reads from disk."
+  (clrhash snippy--file-cache)
+  (clrhash snippy--language-cache)
+  (setq snippy--package-json-content nil))
+
 (defun snippy-install-or-update-snippets ()
   "Install or update snippet git repo in `snippy-install-dir'.
-If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'."
+If `snippy-install-dir' is nil, it defaults to `user-emacs-directory'.
+Updating runs `git pull' asynchronously; caches are cleared when it ends."
   (interactive)
   (let ((dest (snippy--get-snippet-dir)))
     (if (file-directory-p dest)
-        (let ((default-directory dest))
+        (let ((default-directory dest)
+              (output (generate-new-buffer " *snippy-git-pull*")))
           (message "Pulling updates in %s..." dest)
-          (start-process "Snippy-git-pull" nil "git" "pull")
-          (clrhash snippy--file-cache)
-          (clrhash snippy--language-cache)
-          (setq snippy--package-json-content nil))
+          (condition-case err
+              (set-process-sentinel
+               (start-process "Snippy-git-pull" output "git" "pull")
+               (lambda (proc _event)
+                 (when (memq (process-status proc) '(exit signal))
+                   ;; Clear even on failure: a failed pull can still
+                   ;; leave the working tree partly updated.
+                   (snippy--clear-caches)
+                   (if (zerop (process-exit-status proc))
+                       (message "Snippy: Finished pulling updates in %s" dest)
+                     (message "Snippy: git pull failed: %s"
+                              (with-current-buffer output
+                                (string-trim (buffer-string)))))
+                   (when (buffer-live-p output)
+                     (kill-buffer output)))))
+            (error
+             (kill-buffer output)
+             (message "Snippy: Could not run git: %s"
+                      (error-message-string err)))))
       (message "Cloning %s to %s..." (car snippy-source) dest)
       (with-temp-buffer
         (if (= 0 (call-process "git" nil t nil "clone" (car snippy-source) dest))
             (progn
               (message "Finished cloning to %s" dest)
-              (clrhash snippy--file-cache)
-              (clrhash snippy--language-cache)
-              (setq snippy--package-json-content nil))
+              (snippy--clear-caches))
           (message "Git clone failed: %s" (string-trim (buffer-string))))))))
 
 (defun snippy--get-package-data ()
@@ -399,9 +420,10 @@ of `major-mode', so derived modes need their own entry."
 If called interactively, it clears the cache to force a fresh disk read."
   (interactive)
   (when (called-interactively-p 'any)
-    (clrhash snippy--file-cache)
-    (clrhash snippy--language-cache)
+    (snippy--clear-caches)
     (message "Snippy: Cache cleared."))
+  (unless snippy--package-json-content
+    (snippy--get-package-data))
   (snippy--update-buffer-language)
   (if-let* ((cached (gethash snippy--buffer-language snippy--language-cache)))
       (setq snippy--merged-snippets (car cached)
