@@ -8,7 +8,7 @@
 
 ;; Keywords: convenience, emulations
 ;; Package-Requires: ((emacs "30.1") (yasnippet "0.14.0"))
-;; Version: 2.0.1
+;; Version: 2.1.0
 ;; URL: https://github.com/MiniApollo/snippy
 
 ;; This file is not part of GNU Emacs.
@@ -85,6 +85,9 @@ Keys are file paths, values are parsed alists.")
 
 (defvar-local snippy--computed-candidates nil
   "List of completely propertized completion candidates for the current buffer.")
+
+(defvar snippy--expanding nil
+  "Non-nil while snippy expands its own, already transformed, snippet.")
 
 ;;; Setup & Version Checking
 
@@ -511,6 +514,9 @@ If called interactively, it clears the cache to force a fresh disk read."
 (defun snippy-transform-snippet-body (body-str)
   "Transform BODY-STR from VSCode snippet syntax to Yasnippet."
   (let ((result body-str))
+    ;; 0. Escape backticks: literal in VSCode, Elisp evaluation in Yasnippet
+    (setq result (replace-regexp-in-string "`" "\\`" result t t))
+
     ;; 1. Handle Variables ($VAR, ${VAR}, or ${VAR:default})
     (setq result (replace-regexp-in-string
                   "\\$\\([a-zA-Z_][a-zA-Z0-9_]*\\)\\|\\${\\([a-zA-Z_][a-zA-Z0-9_]*\\)\\(:.*?\\)?}"
@@ -553,7 +559,8 @@ If called interactively, it clears the cache to force a fresh disk read."
   (let* ((body-raw (alist-get 'body snippet))
          (body-str (cond ((vectorp body-raw) (mapconcat #'identity body-raw "\n"))
                          ((stringp body-raw) body-raw)
-                         (t ""))))
+                         (t "")))
+         (snippy--expanding t))
     (yas-expand-snippet (snippy-transform-snippet-body body-str))))
 
 (defun snippy-expand (prefix)
@@ -574,7 +581,7 @@ If called interactively, it clears the cache to force a fresh disk read."
   "Intercept and transform SNIPPET from VSCode style to Yasnippet.
 ORIG-FUN is the original function being advised.
 ARGS are the remaining arguments passed to ORIG-FUN."
-  (let ((transformed-body (if (stringp snippet)
+  (let ((transformed-body (if (and (stringp snippet) (not snippy--expanding))
                               (snippy-transform-snippet-body snippet)
                             snippet)))
     (apply orig-fun transformed-body args)))
