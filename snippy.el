@@ -606,23 +606,24 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
            (lambda (_match name) (format "${%s}" name))
            result))
 
-    ;; Variables: $VAR, ${VAR} or ${VAR:default}.  \$VAR is left as-is.
+    ;; Variables: $VAR, ${VAR} or ${VAR:default}.  Escape pairs like \\ and
+    ;; \$ are skipped, so \$VAR stays literal but \\$VAR is substituted.
     (setq result
           (snippy--replace-matches
-           (rx (? (group "\\"))
-               (or (seq "$" (group (in "a-zA-Z_") (* (in "a-zA-Z0-9_"))))
+           (rx (or (seq "\\" anything)
+                   (seq "$" (group (in "a-zA-Z_") (* (in "a-zA-Z0-9_"))))
                    (seq "${" (group (in "a-zA-Z_") (* (in "a-zA-Z0-9_")))
                         (? ":" (group (* (or (seq "\\" anything)
                                              (seq "${" (* (not "}")) "}")
                                              (not (in "\\}"))))))
                         "}")))
-           (lambda (match escaped name braced-name default)
-             (let ((val (unless escaped
-                          (snippy--get-variable-value (or name braced-name)))))
-               (cond ((and val (not (string-empty-p val)))
+           (lambda (match name braced-name default)
+             (let ((val (and (or name braced-name)
+                             (snippy--get-variable-value (or name braced-name)))))
+               (cond ((not (or name braced-name)) match)
+                     ((and val (not (string-empty-p val)))
                       ;; Values are plain text: escape Yasnippet syntax.
                       (replace-regexp-in-string (rx (in "\\$`}")) "\\\\\\&" val))
-                     (escaped match)
                      (t (or default val match)))))
            result))
 

@@ -863,6 +863,15 @@ The prompt is replaced by a stub that picks the first choice."
   (should (string= (snippy-tests--expand-in-file "\\$TM_FILENAME ${TM_FILENAME}" "/tmp/main.js")
                    "$TM_FILENAME main.js")))
 
+(ert-deftest snippy-tests-escaped-backslash-before-variable ()
+  "An escaped backslash before a variable does not escape the variable.
+VS Code inserts a backslash followed by the value."
+  (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
+                   "\\main.js"))
+  ;; Escaped backslash, then escaped $: the variable stays literal
+  (should (string= (snippy-tests--expand-in-file "\\\\\\$TM_FILENAME" "/tmp/main.js")
+                   "\\$TM_FILENAME")))
+
 (ert-deftest snippy-tests-escaped-brace-in-repeated-field ()
   "An escaped \\} does not end a placeholder, even when it is repeated."
   (should (string= (snippy-transform-snippet-body "${1:a\\}b} ${1:a\\}b}")
@@ -927,13 +936,6 @@ The prompt is replaced by a stub that picks the first choice."
 ;;; 16. Limitations
 ;; Deliberate differences from VS Code.  These tests pin the current
 ;; behavior so it doesn't change by accident.
-
-(ert-deftest snippy-tests-limit-escaped-backslash-before-variable ()
-  "An escaped backslash before a variable also escapes the variable.
-VS Code would insert a backslash followed by the value; snippy inserts
-the backslash and the variable name literally."
-  (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
-                   "\\$TM_FILENAME")))
 
 (ert-deftest snippy-tests-limit-choice-empty-until-visited ()
   "A choice field stays empty until it is visited.

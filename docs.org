@@ -106,7 +106,8 @@ interactively.
    - Empty or unknown: the default is used (defaults are snippet syntax
      and may contain fields, e.g. =${TM_SELECTED_TEXT:${1:text}}=).
    - Unknown without default: left as-is.
-   - Escaped =\$VAR= is left as-is.
+   - Escape pairs (=\\=, =\$=) are skipped: =\$VAR= is left as-is,
+     but =\\$VAR= is a backslash followed by the value.
 5. Choices: =${1|a,b|}= -> =${1:$$(yas-choose-value '("a" "b"))}=.
    - =\,= is hidden as NUL before splitting so it stays in the choice.
    - Whitespace around each choice is trimmed, unless the choice is
@@ -201,7 +202,6 @@ Deliberate differences from VSCode that won't be fixed
 - Transforms (=${1/re/fmt/flags}=) are dropped, not applied.
 - An unknown variable without a default stays as =$VAR=; VSCode turns it
   into a placeholder holding its name.
-- An escaped backslash before a variable (=\\$VAR=) escapes the variable.
 - A choice field stays empty until it is visited: =yas-choose-value=
   only runs when the field is entered. VSCode shows the first option.
 
