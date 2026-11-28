@@ -586,6 +586,14 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
   ;; Backticks are literal in VSCode but evaluate Elisp in Yasnippet.
   (let ((result (string-replace "`" "\\`" body-str))
         (seen-ids '()))
+    ;; A backslash before { ( ) " ' is literal in VSCode, but Yasnippet
+    ;; treats it as an escape and drops it: double it to keep it.
+    (setq result
+          (snippy--replace-matches
+           (rx "\\" (or (group (in "{()\"'")) anything))
+           (lambda (match char) (if char (concat "\\" match) match))
+           result))
+
     ;; Transforms like ${1/re/fmt/flags} aren't supported: drop them, keeping ${1}.
     (setq result
           (snippy--replace-matches

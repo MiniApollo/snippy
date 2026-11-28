@@ -895,6 +895,18 @@ The prompt is replaced by a stub that picks the first choice."
   ;; Backslash before a backtick is literal, and the backtick is not evaluated
   (should (string= (snippy-tests--expand "\\`") "\\`")))
 
+(ert-deftest snippy-tests-backslash-before-yasnippet-escapes ()
+  "A backslash before { ( ) \" ' is kept, as in VS Code."
+  (should (string= (snippy-tests--expand "\\left\\{ $1 \\right\\\\\\}")
+                   "\\left\\{  \\right\\}"))
+  (should (string= (snippy-tests--expand "print(\"\\($1)\");") "print(\"\\()\");"))
+  (should (string= (snippy-tests--expand "s = \"a\\\"b\\'c\";") "s = \"a\\\"b\\'c\";"))
+  ;; An escaped backslash stays one backslash
+  (should (string= (snippy-tests--expand "a\\\\{b") "a\\{b"))
+  ;; Inside fields and choices too
+  (should (string= (snippy-tests--expand "<${1:\\(x\\)}>") "<\\(x\\)>"))
+  (should (equal (snippy-tests--choices "${1|\\(a\\),b|}") '("\\(a\\)" "b"))))
+
 (ert-deftest snippy-tests-repeated-placeholder-expansion ()
   "Repeated placeholders all show the first default, as in VS Code."
   (should (string= (snippy-tests--expand "${1:foo} ${1:bar}") "foo foo")))
@@ -922,13 +934,6 @@ VS Code would insert a backslash followed by the value; snippy inserts
 the backslash and the variable name literally."
   (should (string= (snippy-tests--expand-in-file "\\\\$TM_FILENAME" "/tmp/main.js")
                    "\\$TM_FILENAME")))
-
-(ert-deftest snippy-tests-limit-backslash-before-yasnippet-escape ()
-  "A backslash before { ( ) \" ' is dropped.
-VS Code keeps it, but Yasnippet reads it as an escape."
-  (should (string= (snippy-tests--expand "\\left\\{ $1 \\right\\\\\\}")
-                   "\\left{  \\right\\}"))
-  (should (string= (snippy-tests--expand "print(\"\\($1)\");") "print(\"()\");")))
 
 (ert-deftest snippy-tests-limit-choice-empty-until-visited ()
   "A choice field stays empty until it is visited.

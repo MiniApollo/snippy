@@ -192,7 +192,6 @@ global-snippy-minor-mode enables snippy in buffers derived from prog-mode, text-
 - Transforms (`${1/regex/format/flags}`, `${TM_FILENAME/regex/format/}`) are not applied. The transform is dropped and the plain field or variable value is used.
 - An unknown variable without a default is left as text (`$FOO`) instead of becoming a placeholder.
 - An escaped backslash directly before a variable (`\\$TM_FILENAME`) is not handled like VS Code.
-- A backslash before `{ ( ) " '` is dropped, because Yasnippet treats it as an escape. For example LaTeX `\left\{` expands to `\left{`.
 - A choice field stays empty until you move to it; VS Code shows the first option right away.
 
 <a id="Development"></a>

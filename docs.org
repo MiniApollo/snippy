@@ -96,6 +96,9 @@ interactively.
 1. Join an array body into one string divided with \n
    (=snippy-expand-snippet=).
 2. Escape backticks: literal in VSCode, Elisp evaluation in Yasnippet.
+   Double a backslash before ={ ( ) " '=: literal in VSCode, but an
+   escape that Yasnippet drops (LaTeX =\left\{=, Swift ="\(x)"=).
+   Escape pairs like =\\= and =\$= are kept as they are.
 3. Drop transforms: =${1/re/fmt/flags}= -> =${1}=,
    =${VAR/re/fmt/}= -> =${VAR}=.
 4. Variables: =$VAR=, =${VAR}=, =${VAR:default}=.
@@ -199,8 +202,6 @@ Deliberate differences from VSCode that won't be fixed
 - An unknown variable without a default stays as =$VAR=; VSCode turns it
   into a placeholder holding its name.
 - An escaped backslash before a variable (=\\$VAR=) escapes the variable.
-- A backslash before ={ ( ) " '= is dropped: Yasnippet treats it as an
-  escape, VSCode keeps it (LaTeX =\left\{= becomes =\left{=).
 - A choice field stays empty until it is visited: =yas-choose-value=
   only runs when the field is entered. VSCode shows the first option.
 
