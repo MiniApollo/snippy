@@ -1,6 +1,9 @@
 # Snippy.el
 
 [![MELPA](https://melpa.org/packages/snippy-badge.svg)](https://melpa.org/#/snippy)
+[![MELPA Stable](https://stable.melpa.org/packages/snippy-badge.svg)](https://stable.melpa.org/#/snippy)
+[![Tag](https://img.shields.io/github/v/tag/MiniApollo/snippy)](https://github.com/MiniApollo/snippy/tags)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](https://github.com/MiniApollo/snippy/blob/main/LICENSE)
 
 
 VSCode/LSP snippet support for Emacs with Yasnippet.
