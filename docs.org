@@ -108,17 +108,20 @@ interactively.
    - Unknown without default: left as-is.
    - Escape pairs (=\\=, =\$=) are skipped: =\$VAR= is left as-is,
      but =\\$VAR= is a backslash followed by the value.
-5. Choices: =${1|a,b|}= -> =${1:$$(yas-choose-value '("a" "b"))}=.
+5. Escape every unescaped =$(=, also with whitespace before the paren
+   (=$ (=, =$$ (=): literal text in VSCode, Elisp code in Yasnippet.
+   This runs before the choices step, so it only sees the snippet's own
+   text and a snippet can't fake a generated choice field.  Escape pairs
+   and VSCode choices =${N|...|}= are skipped (step 6 escapes their text).
+6. Choices: =${1|a,b|}= -> =${1:$$(yas-choose-value '("a" "b"))}=.
    - =\,= is hidden as NUL before splitting so it stays in the choice.
    - Whitespace around each choice is trimmed, unless the choice is
      only whitespace (the markdown task list =${1| ,x|}= needs a single space).
      Empty choices are dropped.
    - Each choice is printed as an Elisp string, then =\ { } $ `= are
      escaped (octal escapes) so Yasnippet doesn't parse them.
-6. Placeholders: keep the first =${N:default}=, turn =${N}= and repeated
+7. Placeholders: keep the first =${N:default}=, turn =${N}= and repeated
    =${N:...}= into the mirror =$N= (Yasnippet doesn't like duplicates).
-7. Escape every unescaped =$(=: literal text in VSCode, Elisp code in
-   Yasnippet. Escape pairs and the generated choice fields are skipped.
 8. Give it to =yas-expand-snippet=.
 
 ** Completion
@@ -129,7 +132,8 @@ interactively.
 - The candidate carries its snippet as a text property, so the exit
   function expands the chosen snippet even if several share a prefix.
   Without properties it falls back to a prefix lookup.
-- Only =finished= and =sole= exit statuses expand.
+- Every exit status expands, including =exact=: with the default UI,
+  completing =for= when =fori= also exists still expands =for=.
 - Called interactively, it completes with snippy's candidates only.
 
 ** LSP snippet fix
@@ -198,12 +202,16 @@ original character.
 
 * Known limitations
 Deliberate differences from VSCode that won't be fixed
-(pinned by the tests in the "Limitations" section):
+(pinned by tests: the "Limitations" section, and
+=snippy-tests-transform-drops-transforms= for transforms):
 - Transforms (=${1/re/fmt/flags}=) are dropped, not applied.
 - An unknown variable without a default stays as =$VAR=; VSCode turns it
   into a placeholder holding its name.
 - A choice field stays empty until it is visited: =yas-choose-value=
   only runs when the field is entered. VSCode shows the first option.
+- A variable inside a variable's default is not resolved:
+  =${TM_SELECTED_TEXT:$TM_LINE_NUMBER}= inserts the text =$TM_LINE_NUMBER=.
+  VSCode inserts the line number.
 
 * Testing
 Tests are in =snippy-tests.el= (ERT). They use temporary snippet

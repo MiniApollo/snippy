@@ -192,6 +192,7 @@ global-snippy-minor-mode enables snippy in buffers derived from prog-mode, text-
 - Transforms (`${1/regex/format/flags}`, `${TM_FILENAME/regex/format/}`) are not applied. The transform is dropped and the plain field or variable value is used.
 - An unknown variable without a default is left as text (`$FOO`) instead of becoming a placeholder.
 - A choice field stays empty until you move to it; VS Code shows the first option right away.
+- A variable inside a variable's default is not resolved: `${TM_SELECTED_TEXT:$TM_LINE_NUMBER}` inserts the text `$TM_LINE_NUMBER` instead of the line number.
 
 <a id="Development"></a>
 # Development

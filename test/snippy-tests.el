@@ -722,11 +722,12 @@ The prompt is replaced by a stub that picks the first choice."
     (should (member "[text](https://link)" results))))
 
 (ert-deftest snippy-tests-exit-status ()
-  "Only `finished' and `sole' expand; `exact' leaves the prefix alone."
+  "Every exit status expands, including `exact'.
+With the default completion UI, completing \"for\" when \"fori\" also
+exists gives `exact', and the snippet should still expand."
   (let ((cand (snippy-tests--candidate snippy-tests--same-prefix-snippets "link")))
-    (should-not (string= (snippy-tests--exit cand 'finished) "link"))
-    (should-not (string= (snippy-tests--exit cand 'sole) "link"))
-    (should (string= (snippy-tests--exit cand 'exact) "link"))))
+    (dolist (status '(finished sole exact))
+      (should-not (string= (snippy-tests--exit cand status) "link")))))
 
 (ert-deftest snippy-tests-exit-without-properties ()
   "Without text properties the exit function falls back to a prefix lookup."
@@ -931,6 +932,17 @@ VS Code inserts a backslash followed by the value."
       (should (string= (snippy-tests--expand "echo $(pwd) ${1:x};") "echo $(pwd) x;"))
       (should (string= (snippy-tests--expand "\\$(a)") "$(a)"))
       (should (equal (snippy-tests--choices "${1|$(pwd),b|}") '("$(pwd)" "b")))
+      ;; Text that looks like a generated choice field is still escaped.
+      (should (string= (snippy-tests--expand
+                        "<${1:$$(yas-choose-value (snippy-tests--evil))}>")
+                       "<$$(yas-choose-value (snippy-tests--evil))>"))
+      ;; Yasnippet also runs `$ (' and `$$ (' with whitespace before the paren.
+      (should (string= (snippy-tests--expand "<${1:$ (snippy-tests--evil)}>")
+                       "<$ (snippy-tests--evil)>"))
+      (should (string= (snippy-tests--expand "<${1:$$ (snippy-tests--evil)}>")
+                       "<$$ (snippy-tests--evil)>"))
+      (should (string= (snippy-tests--expand "<${1:$$\n(snippy-tests--evil)}>")
+                       "<$$\n(snippy-tests--evil)>"))
       (should-not ran))))
 
 ;;; 16. Limitations
@@ -947,6 +959,14 @@ VS Code shows the first option right away."
   "An unknown variable without a default is inserted as literal text.
 VS Code would turn it into a placeholder holding its name."
   (should (string= (snippy-tests--expand "$FOO") "$FOO")))
+
+(ert-deftest snippy-tests-limit-variable-in-variable-default ()
+  "A variable inside a variable's default is not resolved.
+VS Code would insert the inner variable's value."
+  (with-temp-buffer
+    (should (string= (snippy-transform-snippet-body
+                      "${TM_SELECTED_TEXT:$TM_LINE_NUMBER}")
+                     "$TM_LINE_NUMBER"))))
 
 (provide 'snippy-tests)
 ;;; snippy-tests.el ends here
