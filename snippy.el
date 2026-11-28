@@ -747,15 +747,16 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
                                    "  Snippet")))
         :company-kind (lambda (_) 'snippet)
         :company-doc-buffer #'snippy--doc-buffer
-        :exit-function (lambda (cand status)
-                         (when (memq status '(finished sole))
-                           (let ((snippet (or (get-text-property 0 'snippy-snippet cand)
-                                              (cdr (snippy--find-snippet-by-prefix cand)))))
-                             (when snippet
-                               (delete-region (- (point) (length cand)) (point))
-                               (unless (bound-and-true-p yas-minor-mode)
-                                 (yas-minor-mode t))
-                               (snippy-expand-snippet snippet)))))
+        :exit-function (lambda (cand _status)
+                         ;; Expand on any status, including `exact', so a
+                         ;; prefix like "for" expands even when "fori" exists.
+                         (let ((snippet (or (get-text-property 0 'snippy-snippet cand)
+                                            (cdr (snippy--find-snippet-by-prefix cand)))))
+                           (when snippet
+                             (delete-region (- (point) (length cand)) (point))
+                             (unless (bound-and-true-p yas-minor-mode)
+                               (yas-minor-mode t))
+                             (snippy-expand-snippet snippet))))
         :exclusive 'no)
   "Completion extra properties for Snippy.")
 
