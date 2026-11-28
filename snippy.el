@@ -627,6 +627,21 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
                      (t (or default val match)))))
            result))
 
+    ;; `$(' is literal text in VSCode, but Yasnippet runs `$(...)', and
+    ;; also `$ (...)' or `$$ (...)', as Elisp: escape the `$'.  This runs
+    ;; before the choices are turned into `$$(yas-choose-value ...)', so it
+    ;; only sees the snippet's own text.  Escape pairs are kept, and so are
+    ;; choices, whose text `snippy--choice-to-elisp' escapes later.
+    (setq result
+          (snippy--replace-matches
+           (rx (or (seq "\\" anything)
+                   (seq "${" (+ digit) "|"
+                        (* (or (seq "\\" anything) (not (in "\\|"))))
+                        "|}")
+                   (group "$" (* (in " \t\n")) "(")))
+           (lambda (match dollar) (if dollar (concat "\\" match) match))
+           result))
+
     ;; Choices: ${1|a,b|}.  Escaped commas are hidden so they don't split.
     ;; Spaces around a choice are trimmed, unless the choice is only spaces.
     (setq result
@@ -657,15 +672,7 @@ Escaped commas in CHOICE are expected to be hidden as NUL characters."
                (push id seen-ids)
                match))
            result))
-
-    ;; `$(' is literal text in VSCode but Elisp code in Yasnippet: escape it.
-    ;; Escape pairs and the choice fields made above are kept as they are.
-    (snippy--replace-matches
-     (rx (or (seq "\\" anything)
-             (seq "${" (+ digit) ":$$(yas-choose-value ")
-             (seq "$(")))
-     (lambda (match) (if (equal match "$(") "\\$(" match))
-     result)))
+    result))
 
 (defun snippy-expand-snippet (snippet)
   "Convert VSCode SNIPPET to Yasnippet and expand it."
